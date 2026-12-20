@@ -428,7 +428,6 @@
       const txt = el.textContent || "";
       const htmlRaw = el.innerHTML || "";
 
-      // 이미 변환된 버블 안 카드의 dataset.date를 우선 존중해 날짜 문맥 갱신
       const existingCard = el.querySelector(".slt-inline-card[data-slt-parsed='1']");
       if (existingCard) {
         const dAttr = normalizeDateLabel(existingCard.dataset.date || "");
@@ -450,7 +449,6 @@
             const attrs = parseTagAttrs((rawAttrs || "").replace(/&quot;/g, '"'));
             const sender = (attrs.sender || defaultChar).trim();
             const tagDate = normalizeDateLabel(attrs.date || attrs.day || "") || currentDate;
-            // 태그 속성 → 본문 내 시간 → 같은 버블 지문 시간 순으로만 읽음(다른 턴 전파 없음)
             const tagTime = attrs.time || extractStoryTimeFromText(body) || bubbleTime || "";
             if (tagDate) currentDate = tagDate;
 
@@ -496,7 +494,6 @@
       const txt = el.textContent || "";
       const cards = Array.from(el.querySelectorAll(".slt-inline-card"));
 
-      // 카드가 없는 일반 버블에 명시된 날짜만 문맥으로 반영
       if (!cards.length) {
         const fd = extractStoryDateFromText(txt);
         if (fd) runningDate = fd;
