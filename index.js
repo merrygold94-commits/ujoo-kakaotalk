@@ -21,6 +21,15 @@
       .replace(/"/g, "&quot;");
   }
 
+  function decodeEntities(str) {
+    return String(str || "")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&");
+  }
+
   function isChatViewOpen() {
     return Boolean(document.getElementById("composer"));
   }
@@ -127,7 +136,7 @@
 
   function normalizeDateLabel(raw) {
     if (!raw) return "";
-    const s = String(raw).trim();
+    const s = decodeEntities(raw).trim();
     const krFull = s.match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*([월화수목금토일])요일?)?/);
     if (krFull) {
       const y = Number(krFull[1]);
@@ -158,7 +167,7 @@
 
   function normalizeTimeLabel(raw) {
     if (!raw) return "";
-    const s = String(raw).trim();
+    const s = decodeEntities(raw).trim();
     const ampm = s.match(/(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
     if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
     const h24 = s.match(/\b([01]?\d|2[0-3])\s*[:：]\s*([0-5]\d)\b/);
@@ -166,8 +175,10 @@
     return "";
   }
 
-  function extractStoryDateFromText(text) {
-    if (!text) return "";
+  function extractStoryDateFromText(rawText) {
+    if (!rawText) return "";
+    const text = decodeEntities(rawText);
+
     // 1) 라벨형 (📅 날짜=, 날짜:, date=)
     const labeled = text.match(/(?:📅\s*)?(?:날짜|date|day)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
     if (labeled) {
@@ -180,7 +191,10 @@
     // 3) ISO 날짜
     const iso = text.match(/\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/);
     if (iso) return normalizeDateLabel(iso[1]);
-    // 4) 위젯/키-값 내 날짜 패턴 (공백 없이 붙어 있어도 매칭, 키 이름 무관)
+    // 4) 일반 "M월 D일 요일" (위젯이 HTML로 변환돼 =, 따옴표가 사라져도 매칭)
+    const krShortWeekday = text.match(/(\d{1,2}\s*월\s*\d{1,2}\s*일\s*[월화수목금토일]요일)/);
+    if (krShortWeekday) return normalizeDateLabel(krShortWeekday[1]);
+    // 5) 키-값 내 날짜 패턴 (키 이름 무관)
     const kvDate = text.match(/[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
     if (kvDate) {
       for (const line of kvDate) {
@@ -192,13 +206,13 @@
         }
       }
     }
-    const krShort = text.match(/(\d{1,2}\s*월\s*\d{1,2}\s*일\s*[월화수목금토일]요일)/);
-    if (krShort) return normalizeDateLabel(krShort[1]);
     return "";
   }
 
-  function extractStoryTimeFromText(text) {
-    if (!text) return "";
+  function extractStoryTimeFromText(rawText) {
+    if (!rawText) return "";
+    const text = decodeEntities(rawText);
+
     // 1) 라벨형 (⏰ 시간=, 시간:, time=)
     const labeled = text.match(/(?:⏰\s*)?(?:시간|time)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
     if (labeled) {
@@ -208,7 +222,7 @@
     // 2) 오전/오후 H:MM
     const ampmInline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
     if (ampmInline) return `${ampmInline[1]} ${parseInt(ampmInline[2], 10)}:${ampmInline[3]}`;
-    // 3) 위젯/키-값 내 시각 패턴 (공백 없이 붙어 있어도 매칭, 키 이름 무관)
+    // 3) 키-값 내 시각 패턴 (c="16:45" 등)
     const kvLines = text.match(/[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
     if (kvLines) {
       for (const line of kvLines) {
@@ -219,6 +233,11 @@
           return normalizeTimeLabel(val);
         }
       }
+    }
+    // 4) 따옴표나 = 없이 단독으로 남은 24시간제 시각 (16:45 등)
+    const h24All = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g);
+    if (h24All && h24All.length) {
+      return normalizeTimeLabel(h24All[h24All.length - 1]);
     }
     return "";
   }
@@ -454,9 +473,11 @@
   }
 
   function captureBubbleMeta(el) {
+    // 인라인 카드 안의 이전 시간을 제외한 텍스트와 전체 텍스트 둘 다 검사
+    const rawHtml = el.innerHTML || "";
     const txt = el.textContent || "";
-    const fd = extractStoryDateFromText(txt);
-    const ft = extractStoryTimeFromText(txt);
+    const fd = extractStoryDateFromText(txt) || extractStoryDateFromText(rawHtml);
+    const ft = extractStoryTimeFromText(txt) || extractStoryTimeFromText(rawHtml);
     if (fd) el.dataset.sltDate = fd;
     if (ft) el.dataset.sltTime = ft;
     return {
@@ -477,6 +498,16 @@
 
       const existingCards = Array.from(el.querySelectorAll(".slt-inline-card[data-slt-parsed='1']"));
       if (existingCards.length) {
+        for (const card of existingCards) {
+          if (meta.date && card.dataset.date !== meta.date) {
+            card.dataset.date = meta.date;
+          }
+          if (meta.time && card.dataset.time !== meta.time) {
+            card.dataset.time = meta.time;
+            const timeEl = card.querySelector(".slt-inline-time");
+            if (timeEl) timeEl.textContent = meta.time;
+          }
+        }
         const lastCard = existingCards[existingCards.length - 1];
         const dAttr = normalizeDateLabel(lastCard.dataset.date || "") || meta.date;
         const tAttr = (lastCard.dataset.time || "").trim() || meta.time;
@@ -564,8 +595,8 @@
         const cardDate = normalizeDateLabel(card.dataset.date || "");
         const cardTime = normalizeTimeLabel(card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "");
 
-        const date = cardDate || meta.date || runningDate || "";
-        const time = cardTime || meta.time || runningTime || "";
+        const date = meta.date || cardDate || runningDate || "";
+        const time = meta.time || cardTime || runningTime || "";
 
         if (date) runningDate = date;
         if (time) runningTime = time;
