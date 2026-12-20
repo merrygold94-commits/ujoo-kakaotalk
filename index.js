@@ -21,13 +21,19 @@
       .replace(/"/g, "&quot;");
   }
 
-  function decodeEntities(str) {
-    return String(str || "")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&amp;/g, "&");
+  function decodeEntitiesDeep(str) {
+    let out = String(str || "");
+    for (let i = 0; i < 3; i++) {
+      const next = out
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+      if (next === out) break;
+      out = next;
+    }
+    return out;
   }
 
   function isChatViewOpen() {
@@ -136,7 +142,7 @@
 
   function normalizeDateLabel(raw) {
     if (!raw) return "";
-    const s = decodeEntities(raw).trim();
+    const s = decodeEntitiesDeep(raw).trim();
     const krFull = s.match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*([월화수목금토일])요일?)?/);
     if (krFull) {
       const y = Number(krFull[1]);
@@ -167,7 +173,7 @@
 
   function normalizeTimeLabel(raw) {
     if (!raw) return "";
-    const s = decodeEntities(raw).trim();
+    const s = decodeEntitiesDeep(raw).trim();
     const ampm = s.match(/(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
     if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
     const h24 = s.match(/\b([01]?\d|2[0-3])\s*[:：]\s*([0-5]\d)\b/);
@@ -177,7 +183,7 @@
 
   function extractStoryDateFromText(rawText) {
     if (!rawText) return "";
-    const text = decodeEntities(rawText);
+    const text = decodeEntitiesDeep(rawText);
 
     // 1) 라벨형 (📅 날짜=, 날짜:, date=)
     const labeled = text.match(/(?:📅\s*)?(?:날짜|date|day)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
@@ -191,7 +197,7 @@
     // 3) ISO 날짜
     const iso = text.match(/\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/);
     if (iso) return normalizeDateLabel(iso[1]);
-    // 4) 일반 "M월 D일 요일" (위젯이 HTML로 변환돼 =, 따옴표가 사라져도 매칭)
+    // 4) 일반 "M월 D일 요일" (위젯이 HTML/iframe으로 변환돼도 매칭)
     const krShortWeekday = text.match(/(\d{1,2}\s*월\s*\d{1,2}\s*일\s*[월화수목금토일]요일)/);
     if (krShortWeekday) return normalizeDateLabel(krShortWeekday[1]);
     // 5) 키-값 내 날짜 패턴 (키 이름 무관)
@@ -211,7 +217,7 @@
 
   function extractStoryTimeFromText(rawText) {
     if (!rawText) return "";
-    const text = decodeEntities(rawText);
+    const text = decodeEntitiesDeep(rawText);
 
     // 1) 라벨형 (⏰ 시간=, 시간:, time=)
     const labeled = text.match(/(?:⏰\s*)?(?:시간|time)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
@@ -435,7 +441,7 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 버블 스냅샷 기반 메타 유지)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + iframe/srcdoc 포함 메타 추출)
   // ---------------------------------------------------------
   function buildCardHtml(sender, lines, cardTime, cardDate, showDateDivider) {
     const isMe = sender === "나";
@@ -472,12 +478,35 @@
     return Array.from(box.querySelectorAll(".bubble"));
   }
 
+  function collectBubbleMetaSources(el) {
+    const sources = [];
+    // 1) iframe 내부(이미 위젯으로 렌더링된 경우) & srcdoc
+    const iframes = Array.from(el.querySelectorAll("iframe"));
+    for (const ifr of iframes) {
+      const sd = ifr.getAttribute("srcdoc");
+      if (sd) sources.push(decodeEntitiesDeep(sd));
+      try {
+        const body = ifr.contentDocument && ifr.contentDocument.body;
+        if (body) {
+          sources.push(body.innerText || body.textContent || "");
+        }
+      } catch (_) {}
+    }
+    // 2) 일반 텍스트 & HTML
+    sources.push(el.textContent || "");
+    sources.push(decodeEntitiesDeep(el.innerHTML || ""));
+    return sources;
+  }
+
   function captureBubbleMeta(el) {
-    // 인라인 카드 안의 이전 시간을 제외한 텍스트와 전체 텍스트 둘 다 검사
-    const rawHtml = el.innerHTML || "";
-    const txt = el.textContent || "";
-    const fd = extractStoryDateFromText(txt) || extractStoryDateFromText(rawHtml);
-    const ft = extractStoryTimeFromText(txt) || extractStoryTimeFromText(rawHtml);
+    const sources = collectBubbleMetaSources(el);
+    let fd = "";
+    let ft = "";
+    for (const src of sources) {
+      if (!fd) fd = extractStoryDateFromText(src);
+      if (!ft) ft = extractStoryTimeFromText(src);
+      if (fd && ft) break;
+    }
     if (fd) el.dataset.sltDate = fd;
     if (ft) el.dataset.sltTime = ft;
     return {
