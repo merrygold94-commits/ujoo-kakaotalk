@@ -180,8 +180,8 @@
     // 3) ISO 날짜
     const iso = text.match(/\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/);
     if (iso) return normalizeDateLabel(iso[1]);
-    // 4) 위젯/키-값 내 날짜 패턴 (키 이름 무관)
-    const kvDate = text.match(/(?:^|[\s\n])[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
+    // 4) 위젯/키-값 내 날짜 패턴 (공백 없이 붙어 있어도 매칭, 키 이름 무관)
+    const kvDate = text.match(/[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
     if (kvDate) {
       for (const line of kvDate) {
         const m = line.match(/=\s*["']([^"']+)["']/);
@@ -208,8 +208,8 @@
     // 2) 오전/오후 H:MM
     const ampmInline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
     if (ampmInline) return `${ampmInline[1]} ${parseInt(ampmInline[2], 10)}:${ampmInline[3]}`;
-    // 3) 위젯/키-값 내 시각 패턴 (키 이름 무관, 온도/점수 등 제외)
-    const kvLines = text.match(/(?:^|[\s\n])[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
+    // 3) 위젯/키-값 내 시각 패턴 (공백 없이 붙어 있어도 매칭, 키 이름 무관)
+    const kvLines = text.match(/[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
     if (kvLines) {
       for (const line of kvLines) {
         const m = line.match(/=\s*["']([^"']+)["']/);
