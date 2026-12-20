@@ -47,7 +47,7 @@
         if (el.closest("#ujoo-talk-overlay, #ujoo-talk-btn, textarea, button")) return false;
         const r = el.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) return false;
-        return r.top >= 0 && r.top <= 400 && r.left >= 28 && r.left <= window.innerWidth * 0.72;
+        return r.top >= 0 && r.top <= 420 && r.left >= 28 && r.left <= window.innerWidth * 0.72;
       });
       for (const el of cands) {
         const t = (el.textContent || "").trim();
@@ -144,32 +144,24 @@
   }
 
   // ---------------------------------------------------------
-  // 2) 스타일 (≡ 버튼과 래퍼 안에서 한 몸처럼 나란히 배치)
+  // 2) 스타일
   // ---------------------------------------------------------
   function injectStyles() {
     if (document.getElementById("ujoo-talk-style")) return;
     const style = document.createElement("style");
     style.id = "ujoo-talk-style";
     style.textContent = `
-      #ujoo-talk-wrap {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: flex-end !important;
-        gap: 8px !important;
-        flex-shrink: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-      }
       #ujoo-talk-btn {
-        position: relative !important;
+        position: fixed !important;
         margin: 0 !important;
         padding: 0 !important;
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        flex-shrink: 0 !important;
+        z-index: 9999 !important;
         cursor: pointer !important;
         box-sizing: border-box !important;
+        transition: none !important;
       }
       #ujoo-talk-badge {
         position: absolute;
@@ -613,42 +605,41 @@
   window.__openUjooTalk = openModal;
 
   // ---------------------------------------------------------
-  // 5) ≡ 버튼과 카톡 버튼을 하나의 inline-flex 래퍼로 묶어 0ms 동기화
+  // 5) DOM 감싸기 없이 ≡ 버튼 좌표·스타일만 안전하게 추적
   // ---------------------------------------------------------
+  let lastMenuBtn = null;
+
   function findMenuBtn() {
-    return Array.from(document.querySelectorAll("button")).find((b) => {
+    // 1순위: 채팅 헤더 영역의 ≡ / 메뉴 버튼
+    const headBtn = Array.from(document.querySelectorAll(".chathead button, .chat-topless button, button")).find((b) => {
       if (b.id === "ujoo-talk-btn") return false;
       const t = (b.textContent || "").trim();
       const label = b.getAttribute("aria-label") || "";
       const r = b.getBoundingClientRect();
-      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.height > 0 && r.right >= window.innerWidth * 0.65;
+      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.height > 0 && r.right >= window.innerWidth * 0.6;
     });
+    if (headBtn) {
+      lastMenuBtn = headBtn;
+      return headBtn;
+    }
+    // 2순위: 메뉴가 열릴 때 잠시 DOM이 바뀔 수 있으므로 직전 버튼 좌표가 유효하면 유지
+    if (lastMenuBtn && document.contains(lastMenuBtn)) {
+      const r = lastMenuBtn.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return lastMenuBtn;
+    }
+    return null;
   }
 
-  function createTalkBtn() {
-    const btn = document.createElement("button");
-    btn.id = "ujoo-talk-btn";
-    btn.type = "button";
-    btn.title = "카카오톡 열기";
-    btn.innerHTML = `
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
-      </svg>
-      <span id="ujoo-talk-badge">0</span>
-    `;
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openModal();
-    });
-    return btn;
-  }
-
-  function copyMenuStyle(talkBtn, menuBtn) {
+  function applyStyle(talkBtn, menuBtn) {
     const mr = menuBtn.getBoundingClientRect();
     const cs = window.getComputedStyle(menuBtn);
+    const gap = 8;
+
     talkBtn.style.setProperty("width", `${mr.width}px`, "important");
     talkBtn.style.setProperty("height", `${mr.height}px`, "important");
+    talkBtn.style.setProperty("top", `${mr.top}px`, "important");
+    talkBtn.style.setProperty("left", `${Math.max(8, mr.left - mr.width - gap)}px`, "important");
+    talkBtn.style.setProperty("right", "auto", "important");
     talkBtn.style.setProperty("background", cs.backgroundColor, "important");
     talkBtn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
     talkBtn.style.setProperty("border-radius", cs.borderTopLeftRadius, "important");
@@ -656,43 +647,70 @@
     talkBtn.style.setProperty("box-shadow", cs.boxShadow, "important");
   }
 
-  function mountWithMenuBtn() {
-    injectStyles();
-    if (!isChatViewOpen()) {
-      document.getElementById("ujoo-talk-btn")?.remove();
-      return;
+  function ensureBtn() {
+    let btn = document.getElementById("ujoo-talk-btn");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.id = "ujoo-talk-btn";
+      btn.type = "button";
+      btn.title = "카카오톡 열기";
+      btn.innerHTML = `
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+        </svg>
+        <span id="ujoo-talk-badge">0</span>
+      `;
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openModal();
+      });
+      document.body.appendChild(btn);
+    } else if (btn.parentElement !== document.body) {
+      document.body.appendChild(btn);
     }
-
-    const menuBtn = findMenuBtn();
-    if (!menuBtn || !menuBtn.parentElement) return;
-
-    let wrap = menuBtn.closest("#ujoo-talk-wrap");
-    if (!wrap) {
-      wrap = document.createElement("span");
-      wrap.id = "ujoo-talk-wrap";
-      const parent = menuBtn.parentElement;
-      parent.insertBefore(wrap, menuBtn);
-      wrap.appendChild(menuBtn);
-    }
-
-    let talkBtn = wrap.querySelector("#ujoo-talk-btn") || document.getElementById("ujoo-talk-btn");
-    if (!talkBtn) {
-      talkBtn = createTalkBtn();
-    }
-    if (talkBtn.parentElement !== wrap || talkBtn.nextElementSibling !== menuBtn) {
-      wrap.insertBefore(talkBtn, menuBtn);
-    }
-
-    copyMenuStyle(talkBtn, menuBtn);
-    renderInlineCards();
-    updateBadge();
+    return btn;
   }
 
-  mountWithMenuBtn();
-  const intervalId = setInterval(mountWithMenuBtn, 300);
+  let rafId = null;
+  let lastHeavy = 0;
+
+  function tick(now) {
+    injectStyles();
+    const existing = document.getElementById("ujoo-talk-btn");
+
+    if (!isChatViewOpen()) {
+      if (existing) existing.remove();
+    } else {
+      const menuBtn = findMenuBtn();
+      const btn = ensureBtn();
+      if (menuBtn) {
+        btn.style.setProperty("display", "inline-flex", "important");
+        applyStyle(btn, menuBtn);
+      } else {
+        // 메뉴 버튼이 안 보여도 기본 우측 상단 위치로 복구
+        btn.style.setProperty("display", "inline-flex", "important");
+        btn.style.setProperty("width", "38px", "important");
+        btn.style.setProperty("height", "38px", "important");
+        btn.style.setProperty("top", "10px", "important");
+        btn.style.setProperty("left", "auto", "important");
+        btn.style.setProperty("right", "58px", "important");
+      }
+
+      if (now - lastHeavy > 250) {
+        lastHeavy = now;
+        renderInlineCards();
+        updateBadge();
+      }
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  rafId = requestAnimationFrame(tick);
 
   window.__ujooTalkCleanup = () => {
-    clearInterval(intervalId);
+    if (rafId !== null) cancelAnimationFrame(rafId);
     const wrap = document.getElementById("ujoo-talk-wrap");
     if (wrap && wrap.parentElement) {
       const menuBtn = wrap.querySelector("button:not(#ujoo-talk-btn)");
