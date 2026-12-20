@@ -491,17 +491,20 @@
       if (fd) fallbackDate = fd;
       if (ft) fallbackTime = ft;
 
-      el.querySelectorAll(".slt-inline-card").forEach((card) => {
+      const cards = Array.from(el.querySelectorAll(".slt-inline-card"));
+      for (const card of cards) {
         const sender = card.dataset.sender || detectCharacterName();
         const lines = Array.from(card.querySelectorAll(".slt-inline-bubble"))
           .map((b) => b.textContent.trim())
           .filter(Boolean);
-        const time = card.dataset.time || card.querySelector(".slt-inline-time")?.textContent?.trim() || fallbackTime || "";
-        const date = normalizeDateLabel(card.dataset.date || "") || fallbackDate || "";
+        const cardDate = normalizeDateLabel(card.dataset.date || "");
+        const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "").trim();
+        const date = cardDate || fallbackDate || "";
+        const time = cardTime || fallbackTime || "";
         if (date) fallbackDate = date;
         if (time) fallbackTime = time;
         if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time, date });
-      });
+      }
     }
     return groups;
   }
