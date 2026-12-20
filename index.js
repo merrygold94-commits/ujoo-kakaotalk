@@ -184,6 +184,8 @@
     }
     const ampmInline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
     if (ampmInline) return `${ampmInline[1]} ${parseInt(ampmInline[2], 10)}:${ampmInline[3]}`;
+    const h24Inline = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    if (h24Inline) return format24ToKorean(h24Inline[1], h24Inline[2]);
     return "";
   }
 
@@ -380,7 +382,7 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 개별 시간 보존)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 턴 단위 날짜/시간)
   // ---------------------------------------------------------
   function buildCardHtml(sender, lines, cardTime, cardDate, showDateDivider) {
     const isMe = sender === "나";
@@ -425,14 +427,22 @@
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
       const htmlRaw = el.innerHTML || "";
+
+      // 이미 변환된 버블 안 카드의 dataset.date를 우선 존중해 날짜 문맥 갱신
+      const existingCard = el.querySelector(".slt-inline-card[data-slt-parsed='1']");
+      if (existingCard) {
+        const dAttr = normalizeDateLabel(existingCard.dataset.date || "");
+        if (dAttr) currentDate = dAttr;
+        continue;
+      }
+
       const fd = extractStoryDateFromText(txt);
       if (fd) currentDate = fd;
+      const bubbleTime = extractStoryTimeFromText(txt);
 
-      // 이미 변환된 카드가 있으면 중복 파싱 방지
-      if (el.querySelector(".slt-inline-card[data-slt-parsed='1']")) continue;
       if (!htmlRaw.includes("&lt;talk") && !htmlRaw.includes("<talk") && !htmlRaw.includes("[카톡")) continue;
 
-      let prevCardDate = "";
+      let prevCardDate = currentDate;
       const replaced = htmlRaw
         .replace(
           /(?:<|&lt;)talk(?:\s+([^>]*?))?\s*(?:>|&gt;)([\s\S]*?)(?:<|&lt;)\/talk(?:>|&gt;)/gi,
@@ -440,8 +450,8 @@
             const attrs = parseTagAttrs((rawAttrs || "").replace(/&quot;/g, '"'));
             const sender = (attrs.sender || defaultChar).trim();
             const tagDate = normalizeDateLabel(attrs.date || attrs.day || "") || currentDate;
-            // 시간은 태그 속성 또는 본문 내부에 명시된 것만 사용(외부 버블 시간 전파 금지)
-            const tagTime = attrs.time || extractStoryTimeFromText(body) || "";
+            // 태그 속성 → 본문 내 시간 → 같은 버블 지문 시간 순으로만 읽음(다른 턴 전파 없음)
+            const tagTime = attrs.time || extractStoryTimeFromText(body) || bubbleTime || "";
             if (tagDate) currentDate = tagDate;
 
             const showDate = Boolean(tagDate && tagDate !== prevCardDate);
@@ -459,7 +469,7 @@
         .replace(/\[카톡(?:\s*:\s*([^\]]+))?\]([\s\S]*?)\[\/카톡\]/gi, (_, s, body) => {
           const sender = (s || defaultChar).trim();
           const tagDate = currentDate;
-          const tagTime = extractStoryTimeFromText(body) || "";
+          const tagTime = extractStoryTimeFromText(body) || bubbleTime || "";
           const showDate = Boolean(tagDate && tagDate !== prevCardDate);
           if (tagDate) prevCardDate = tagDate;
 
@@ -480,23 +490,29 @@
   function collectGroups() {
     syncRoomState();
     const groups = [];
-    let fallbackDate = "";
+    let runningDate = "";
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
-      const fd = extractStoryDateFromText(txt);
-      if (fd) fallbackDate = fd;
-
       const cards = Array.from(el.querySelectorAll(".slt-inline-card"));
+
+      // 카드가 없는 일반 버블에 명시된 날짜만 문맥으로 반영
+      if (!cards.length) {
+        const fd = extractStoryDateFromText(txt);
+        if (fd) runningDate = fd;
+        continue;
+      }
+
+      const bubbleTime = extractStoryTimeFromText(txt);
       for (const card of cards) {
         const sender = card.dataset.sender || detectCharacterName();
         const lines = Array.from(card.querySelectorAll(".slt-inline-bubble"))
           .map((b) => b.textContent.trim())
           .filter(Boolean);
         const cardDate = normalizeDateLabel(card.dataset.date || "");
-        const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "").trim();
-        const date = cardDate || fallbackDate || "";
-        if (date) fallbackDate = date;
+        const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || bubbleTime || "").trim();
+        const date = cardDate || runningDate || "";
+        if (date) runningDate = date;
         if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time: cardTime, date });
       }
     }
