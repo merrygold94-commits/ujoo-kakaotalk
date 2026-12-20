@@ -125,22 +125,61 @@
     return `${ampm} ${hour12}:${mm}`;
   }
 
+  function normalizeDateLabel(raw) {
+    if (!raw) return "";
+    const s = String(raw).trim();
+    const kr = s.match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*([월화수목금토일])요일?)?/);
+    if (kr) {
+      const y = Number(kr[1]);
+      const m = Number(kr[2]);
+      const d = Number(kr[3]);
+      let weekday = kr[4] ? `${kr[4]}요일` : "";
+      if (!weekday) {
+        const dt = new Date(y, m - 1, d);
+        if (!Number.isNaN(dt.getTime())) {
+          weekday = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"][dt.getDay()];
+        }
+      }
+      return `${y}년 ${m}월 ${d}일 ${weekday}`.trim();
+    }
+    const iso = s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (iso) {
+      return normalizeDateLabel(`${iso[1]}년 ${iso[2]}월 ${iso[3]}일`);
+    }
+    return s;
+  }
+
   function extractStoryTimeFromText(text) {
     if (!text) return "";
-    const ampm = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
-    if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
-    const h24 = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
-    if (h24) return format24ToKorean(h24[1], h24[2]);
+    const labeled = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    if (labeled) return `${labeled[1]} ${parseInt(labeled[2], 10)}:${labeled[3]}`;
+    const h24Labeled = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    if (h24Labeled) return format24ToKorean(h24Labeled[1], h24Labeled[2]);
+    const inline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
+    if (inline) return `${inline[1]} ${parseInt(inline[2], 10)}:${inline[3]}`;
     return "";
   }
 
   function extractStoryDateFromText(text) {
     if (!text) return "";
-    const kr = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*[월화수목금토일]요일)?)/);
-    if (kr) return kr[1].trim();
-    const iso = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/);
-    if (iso) return iso[1].trim();
+    const labeledKr = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*[월화수목금토일]요일)?)/);
+    if (labeledKr) return normalizeDateLabel(labeledKr[1]);
+    const labeledIso = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/);
+    if (labeledIso) return normalizeDateLabel(labeledIso[1]);
+    const bareKr = text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*[월화수목금토일]요일)?)/);
+    if (bareKr) return normalizeDateLabel(bareKr[1]);
     return "";
+  }
+
+  function parseTagAttrs(attrStr) {
+    const out = {};
+    if (!attrStr) return out;
+    const re = /(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m;
+    while ((m = re.exec(attrStr)) !== null) {
+      out[m[1].toLowerCase()] = (m[2] ?? m[3] ?? "").trim();
+    }
+    return out;
   }
 
   // ---------------------------------------------------------
@@ -193,6 +232,18 @@
         transition: transform 0.12s;
       }
       .slt-inline-card:active { transform: scale(0.99); }
+      .slt-inline-date {
+        align-self: center;
+        text-align: center;
+        margin: 0 auto 8px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.16);
+        color: #fff;
+        font-size: 10.5px;
+        font-weight: 600;
+        display: table;
+      }
       .slt-inline-group { display: flex; align-items: flex-start; gap: 8px; }
       .slt-inline-group.is-me { justify-content: flex-end; }
       .slt-inline-avatar {
@@ -314,9 +365,9 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] 둘 다 지원)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 날짜/시간 연동)
   // ---------------------------------------------------------
-  function buildCardHtml(sender, lines, storyTime, storyDate) {
+  function buildCardHtml(sender, lines, storyTime, storyDate, showDateDivider) {
     const isMe = sender === "나";
     const rowsHtml = lines
       .map((line, idx) => `
@@ -327,8 +378,13 @@
       `)
       .join("");
 
+    const dateHtml = showDateDivider && storyDate
+      ? `<div class="slt-inline-date">${escapeHtml(storyDate)}</div>`
+      : "";
+
     return `
-      <div class="slt-inline-card" data-sender="${escapeHtml(sender)}" data-date="${escapeHtml(storyDate || "")}" onclick="window.__openUjooTalk && window.__openUjooTalk()">
+      <div class="slt-inline-card" data-sender="${escapeHtml(sender)}" data-time="${escapeHtml(storyTime || "")}" data-date="${escapeHtml(storyDate || "")}" onclick="window.__openUjooTalk && window.__openUjooTalk()">
+        ${dateHtml}
         <div class="slt-inline-group ${isMe ? "is-me" : ""}">
           ${!isMe ? renderAvatarHtml(sender, "slt-inline-avatar") : ""}
           <div class="slt-inline-col">
@@ -349,42 +405,57 @@
   function renderInlineCards() {
     scanAvatarFromDom();
     const defaultChar = detectCharacterName();
-    let latestTime = "";
-    let latestDate = "";
+    let currentDate = "";
+    let currentTime = "";
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
       const ft = extractStoryTimeFromText(txt);
       const fd = extractStoryDateFromText(txt);
-      if (ft) latestTime = ft;
-      if (fd) latestDate = fd;
+      if (fd) currentDate = fd;
+      if (ft) currentTime = ft;
 
       const html = el.innerHTML;
       if (!html.includes("&lt;talk") && !html.includes("<talk") && !html.includes("[카톡")) continue;
 
+      let prevCardDate = "";
       const replaced = html
         .replace(
-          /(?:<|&lt;)talk(?:\s+sender=(?:"|&quot;|')([^"'&]+)(?:"|&quot;|'))?\s*(?:>|&gt;)([\s\S]*?)(?:<|&lt;)\/talk(?:>|&gt;)/gi,
-          (_, s, body) => {
-            const sender = (s || defaultChar).trim();
+          /(?:<|&lt;)talk(?:\s+([^>]*?))?\s*(?:>|&gt;)([\s\S]*?)(?:<|&lt;)\/talk(?:>|&gt;)/gi,
+          (_, rawAttrs, body) => {
+            const attrs = parseTagAttrs((rawAttrs || "").replace(/&quot;/g, '"'));
+            const sender = (attrs.sender || defaultChar).trim();
+            const tagDate = normalizeDateLabel(attrs.date || attrs.day || "") || currentDate;
+            const tagTime = attrs.time || extractStoryTimeFromText(body) || currentTime;
+            if (tagDate) currentDate = tagDate;
+            if (tagTime) currentTime = tagTime;
+
+            const showDate = Boolean(tagDate && tagDate !== prevCardDate);
+            if (tagDate) prevCardDate = tagDate;
+
             const lines = body
               .replace(/<br\s*\/?>/gi, "\n")
               .replace(/<[^>]+>/g, "")
               .split(/\n+|\|\|/)
               .map((v) => v.trim())
               .filter(Boolean);
-            return lines.length ? buildCardHtml(sender, lines, latestTime, latestDate) : "";
+            return lines.length ? buildCardHtml(sender, lines, tagTime, tagDate, showDate) : "";
           }
         )
         .replace(/\[카톡(?:\s*:\s*([^\]]+))?\]([\s\S]*?)\[\/카톡\]/gi, (_, s, body) => {
           const sender = (s || defaultChar).trim();
+          const tagDate = currentDate;
+          const tagTime = extractStoryTimeFromText(body) || currentTime;
+          const showDate = Boolean(tagDate && tagDate !== prevCardDate);
+          if (tagDate) prevCardDate = tagDate;
+
           const lines = body
             .replace(/<br\s*\/?>/gi, "\n")
             .replace(/<[^>]+>/g, "")
             .split(/\n+|\|\|/)
             .map((v) => v.trim())
             .filter(Boolean);
-          return lines.length ? buildCardHtml(sender, lines, latestTime, latestDate) : "";
+          return lines.length ? buildCardHtml(sender, lines, tagTime, tagDate, showDate) : "";
         });
 
       if (replaced !== html) el.innerHTML = replaced;
@@ -395,14 +466,25 @@
   function collectGroups() {
     syncRoomState();
     const groups = [];
+    let fallbackDate = "";
+    let fallbackTime = "";
+
     for (const el of getMessageElements()) {
+      const txt = el.textContent || "";
+      const fd = extractStoryDateFromText(txt);
+      const ft = extractStoryTimeFromText(txt);
+      if (fd) fallbackDate = fd;
+      if (ft) fallbackTime = ft;
+
       el.querySelectorAll(".slt-inline-card").forEach((card) => {
         const sender = card.dataset.sender || detectCharacterName();
         const lines = Array.from(card.querySelectorAll(".slt-inline-bubble"))
           .map((b) => b.textContent.trim())
           .filter(Boolean);
-        const time = card.querySelector(".slt-inline-time")?.textContent?.trim() || "";
-        const date = card.dataset.date || "";
+        const time = card.dataset.time || card.querySelector(".slt-inline-time")?.textContent?.trim() || fallbackTime || "";
+        const date = normalizeDateLabel(card.dataset.date || "") || fallbackDate || "";
+        if (date) fallbackDate = date;
+        if (time) fallbackTime = time;
         if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time, date });
       });
     }
@@ -610,7 +692,6 @@
   let lastMenuBtn = null;
 
   function findMenuBtn() {
-    // 1순위: 채팅 헤더 영역의 ≡ / 메뉴 버튼
     const headBtn = Array.from(document.querySelectorAll(".chathead button, .chat-topless button, button")).find((b) => {
       if (b.id === "ujoo-talk-btn") return false;
       const t = (b.textContent || "").trim();
@@ -622,7 +703,6 @@
       lastMenuBtn = headBtn;
       return headBtn;
     }
-    // 2순위: 메뉴가 열릴 때 잠시 DOM이 바뀔 수 있으므로 직전 버튼 좌표가 유효하면 유지
     if (lastMenuBtn && document.contains(lastMenuBtn)) {
       const r = lastMenuBtn.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) return lastMenuBtn;
@@ -688,7 +768,6 @@
         btn.style.setProperty("display", "inline-flex", "important");
         applyStyle(btn, menuBtn);
       } else {
-        // 메뉴 버튼이 안 보여도 기본 우측 상단 위치로 복구
         btn.style.setProperty("display", "inline-flex", "important");
         btn.style.setProperty("width", "38px", "important");
         btn.style.setProperty("height", "38px", "important");
