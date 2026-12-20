@@ -382,7 +382,7 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 턴 단위 날짜/시간)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 날짜/시간 연속 승계)
   // ---------------------------------------------------------
   function buildCardHtml(sender, lines, cardTime, cardDate, showDateDivider) {
     const isMe = sender === "나";
@@ -423,21 +423,26 @@
     scanAvatarFromDom();
     const defaultChar = detectCharacterName();
     let currentDate = "";
+    let currentTime = "";
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
       const htmlRaw = el.innerHTML || "";
 
-      const existingCard = el.querySelector(".slt-inline-card[data-slt-parsed='1']");
-      if (existingCard) {
-        const dAttr = normalizeDateLabel(existingCard.dataset.date || "");
+      const existingCards = Array.from(el.querySelectorAll(".slt-inline-card[data-slt-parsed='1']"));
+      if (existingCards.length) {
+        const lastCard = existingCards[existingCards.length - 1];
+        const dAttr = normalizeDateLabel(lastCard.dataset.date || "");
+        const tAttr = (lastCard.dataset.time || "").trim();
         if (dAttr) currentDate = dAttr;
+        if (tAttr) currentTime = tAttr;
         continue;
       }
 
       const fd = extractStoryDateFromText(txt);
       if (fd) currentDate = fd;
       const bubbleTime = extractStoryTimeFromText(txt);
+      if (bubbleTime) currentTime = bubbleTime;
 
       if (!htmlRaw.includes("&lt;talk") && !htmlRaw.includes("<talk") && !htmlRaw.includes("[카톡")) continue;
 
@@ -449,8 +454,9 @@
             const attrs = parseTagAttrs((rawAttrs || "").replace(/&quot;/g, '"'));
             const sender = (attrs.sender || defaultChar).trim();
             const tagDate = normalizeDateLabel(attrs.date || attrs.day || "") || currentDate;
-            const tagTime = attrs.time || extractStoryTimeFromText(body) || bubbleTime || "";
+            const tagTime = attrs.time || extractStoryTimeFromText(body) || currentTime || "";
             if (tagDate) currentDate = tagDate;
+            if (tagTime) currentTime = tagTime;
 
             const showDate = Boolean(tagDate && tagDate !== prevCardDate);
             if (tagDate) prevCardDate = tagDate;
@@ -467,9 +473,10 @@
         .replace(/\[카톡(?:\s*:\s*([^\]]+))?\]([\s\S]*?)\[\/카톡\]/gi, (_, s, body) => {
           const sender = (s || defaultChar).trim();
           const tagDate = currentDate;
-          const tagTime = extractStoryTimeFromText(body) || bubbleTime || "";
+          const tagTime = extractStoryTimeFromText(body) || currentTime || "";
           const showDate = Boolean(tagDate && tagDate !== prevCardDate);
           if (tagDate) prevCardDate = tagDate;
+          if (tagTime) currentTime = tagTime;
 
           const lines = body
             .replace(/<br\s*\/?>/gi, "\n")
@@ -489,6 +496,7 @@
     syncRoomState();
     const groups = [];
     let runningDate = "";
+    let runningTime = "";
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
@@ -496,21 +504,32 @@
 
       if (!cards.length) {
         const fd = extractStoryDateFromText(txt);
+        const ft = extractStoryTimeFromText(txt);
         if (fd) runningDate = fd;
+        if (ft) runningTime = ft;
         continue;
       }
 
       const bubbleTime = extractStoryTimeFromText(txt);
+      if (bubbleTime) runningTime = bubbleTime;
+
       for (const card of cards) {
         const sender = card.dataset.sender || detectCharacterName();
+        const isMe = sender === "나";
         const lines = Array.from(card.querySelectorAll(".slt-inline-bubble"))
           .map((b) => b.textContent.trim())
           .filter(Boolean);
         const cardDate = normalizeDateLabel(card.dataset.date || "");
-        const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || bubbleTime || "").trim();
+        const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "").trim();
+
         const date = cardDate || runningDate || "";
+        // 내 카톡은 시간이 없으므로 직전 턴 시간을 승계; 상대방도 비어 있으면 직전 시간 승계
+        const time = cardTime || runningTime || "";
+
         if (date) runningDate = date;
-        if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time: cardTime, date });
+        if (time) runningTime = time;
+
+        if (lines.length) groups.push({ sender, isMe, lines, time, date });
       }
     }
     return groups;
