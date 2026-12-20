@@ -156,17 +156,42 @@
     return s;
   }
 
+  function normalizeTimeLabel(raw) {
+    if (!raw) return "";
+    const s = String(raw).trim();
+    const ampm = s.match(/(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
+    const h24 = s.match(/\b([01]?\d|2[0-3])\s*[:：]\s*([0-5]\d)\b/);
+    if (h24) return format24ToKorean(h24[1], h24[2]);
+    return "";
+  }
+
   function extractStoryDateFromText(text) {
     if (!text) return "";
-    const labeled = text.match(/(?:📅\s*)?(?:날짜|date)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
+    // 1) 라벨형 (📅 날짜=, 날짜:, date=)
+    const labeled = text.match(/(?:📅\s*)?(?:날짜|date|day)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
     if (labeled) {
       const norm = normalizeDateLabel(labeled[1]);
       if (norm) return norm;
     }
+    // 2) 한국어 전체 날짜 (YYYY년 M월 D일 요일)
     const krFull = text.match(/(\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일(?:\s*[월화수목금토일]요일)?)/);
     if (krFull) return normalizeDateLabel(krFull[1]);
+    // 3) ISO 날짜
     const iso = text.match(/\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/);
     if (iso) return normalizeDateLabel(iso[1]);
+    // 4) 위젯/키-값 내 날짜 패턴 (키 이름 무관)
+    const kvDate = text.match(/(?:^|[\s\n])[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
+    if (kvDate) {
+      for (const line of kvDate) {
+        const m = line.match(/=\s*["']([^"']+)["']/);
+        if (!m) continue;
+        const val = m[1].trim();
+        if (/^\d{1,2}\s*월\s*\d{1,2}\s*일(?:\s*[월화수목금토일]요일)?$/.test(val)) {
+          return normalizeDateLabel(val);
+        }
+      }
+    }
     const krShort = text.match(/(\d{1,2}\s*월\s*\d{1,2}\s*일\s*[월화수목금토일]요일)/);
     if (krShort) return normalizeDateLabel(krShort[1]);
     return "";
@@ -174,18 +199,27 @@
 
   function extractStoryTimeFromText(text) {
     if (!text) return "";
+    // 1) 라벨형 (⏰ 시간=, 시간:, time=)
     const labeled = text.match(/(?:⏰\s*)?(?:시간|time)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
     if (labeled) {
-      const val = labeled[1].trim();
-      const ampm = val.match(/(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
-      if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
-      const h24 = val.match(/\b([01]?\d|2[0-3])\s*[:：]\s*(\d{2})\b/);
-      if (h24) return format24ToKorean(h24[1], h24[2]);
+      const norm = normalizeTimeLabel(labeled[1]);
+      if (norm) return norm;
     }
+    // 2) 오전/오후 H:MM
     const ampmInline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
     if (ampmInline) return `${ampmInline[1]} ${parseInt(ampmInline[2], 10)}:${ampmInline[3]}`;
-    const h24Inline = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-    if (h24Inline) return format24ToKorean(h24Inline[1], h24Inline[2]);
+    // 3) 위젯/키-값 내 시각 패턴 (키 이름 무관, 온도/점수 등 제외)
+    const kvLines = text.match(/(?:^|[\s\n])[a-zA-Z0-9_-]+\s*=\s*["']([^"'\n<]+)["']/gm);
+    if (kvLines) {
+      for (const line of kvLines) {
+        const m = line.match(/=\s*["']([^"']+)["']/);
+        if (!m) continue;
+        const val = m[1].trim();
+        if (/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(val)) {
+          return normalizeTimeLabel(val);
+        }
+      }
+    }
     return "";
   }
 
@@ -382,7 +416,7 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 날짜/시간 연속 승계)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 버블 스냅샷 기반 메타 유지)
   // ---------------------------------------------------------
   function buildCardHtml(sender, lines, cardTime, cardDate, showDateDivider) {
     const isMe = sender === "나";
@@ -464,7 +498,7 @@
             const attrs = parseTagAttrs((rawAttrs || "").replace(/&quot;/g, '"'));
             const sender = (attrs.sender || defaultChar).trim();
             const tagDate = normalizeDateLabel(attrs.date || attrs.day || "") || meta.date || currentDate;
-            const tagTime = attrs.time || extractStoryTimeFromText(body) || meta.time || currentTime || "";
+            const tagTime = normalizeTimeLabel(attrs.time || "") || extractStoryTimeFromText(body) || meta.time || currentTime || "";
             if (tagDate) currentDate = tagDate;
             if (tagTime) currentTime = tagTime;
 
@@ -528,10 +562,9 @@
           .map((b) => b.textContent.trim())
           .filter(Boolean);
         const cardDate = normalizeDateLabel(card.dataset.date || "");
-        const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "").trim();
+        const cardTime = normalizeTimeLabel(card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "");
 
         const date = cardDate || meta.date || runningDate || "";
-        // 내 카톡은 시간이 없으므로 직전 턴 시간을 승계; 상대방도 비어 있으면 직전 시간 승계
         const time = cardTime || meta.time || runningTime || "";
 
         if (date) runningDate = date;
