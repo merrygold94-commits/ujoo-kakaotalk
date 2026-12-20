@@ -9,8 +9,6 @@
   let lastReadCount = 0;
   let cachedCharAvatarUrl = "";
   let cachedCharName = "";
-  let rafId = null;
-  let lastHeavySync = 0;
 
   // ---------------------------------------------------------
   // 1) 유틸 / 캐릭터명 / 아바타 / 날짜·시간 파싱
@@ -146,25 +144,32 @@
   }
 
   // ---------------------------------------------------------
-  // 2) 스타일 (fixed로 두고 rAF로 프레임 단위 1:1 동기화)
+  // 2) 스타일 (≡ 버튼과 래퍼 안에서 한 몸처럼 나란히 배치)
   // ---------------------------------------------------------
   function injectStyles() {
     if (document.getElementById("ujoo-talk-style")) return;
     const style = document.createElement("style");
     style.id = "ujoo-talk-style";
     style.textContent = `
+      #ujoo-talk-wrap {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: flex-end !important;
+        gap: 8px !important;
+        flex-shrink: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
       #ujoo-talk-btn {
-        position: fixed !important;
+        position: relative !important;
         margin: 0 !important;
         padding: 0 !important;
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        z-index: 9999 !important;
+        flex-shrink: 0 !important;
         cursor: pointer !important;
         box-sizing: border-box !important;
-        transition: none !important;
-        will-change: transform, top, left !important;
       }
       #ujoo-talk-badge {
         position: absolute;
@@ -608,7 +613,7 @@
   window.__openUjooTalk = openModal;
 
   // ---------------------------------------------------------
-  // 5) requestAnimationFrame으로 ≡ 버튼과 프레임 단위 1:1 동기화
+  // 5) ≡ 버튼과 카톡 버튼을 하나의 inline-flex 래퍼로 묶어 0ms 동기화
   // ---------------------------------------------------------
   function findMenuBtn() {
     return Array.from(document.querySelectorAll("button")).find((b) => {
@@ -616,20 +621,34 @@
       const t = (b.textContent || "").trim();
       const label = b.getAttribute("aria-label") || "";
       const r = b.getBoundingClientRect();
-      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.height > 0 && r.top >= -10 && r.top <= 420 && r.right >= window.innerWidth * 0.65;
+      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.height > 0 && r.right >= window.innerWidth * 0.65;
     });
   }
 
-  function syncBtnPosition(talkBtn, menuBtn) {
+  function createTalkBtn() {
+    const btn = document.createElement("button");
+    btn.id = "ujoo-talk-btn";
+    btn.type = "button";
+    btn.title = "카카오톡 열기";
+    btn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+      </svg>
+      <span id="ujoo-talk-badge">0</span>
+    `;
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openModal();
+    });
+    return btn;
+  }
+
+  function copyMenuStyle(talkBtn, menuBtn) {
     const mr = menuBtn.getBoundingClientRect();
     const cs = window.getComputedStyle(menuBtn);
-    const gap = 8;
-
     talkBtn.style.setProperty("width", `${mr.width}px`, "important");
     talkBtn.style.setProperty("height", `${mr.height}px`, "important");
-    talkBtn.style.setProperty("top", `${mr.top}px`, "important");
-    talkBtn.style.setProperty("left", `${mr.left - mr.width - gap}px`, "important");
-    talkBtn.style.setProperty("right", "auto", "important");
     talkBtn.style.setProperty("background", cs.backgroundColor, "important");
     talkBtn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
     talkBtn.style.setProperty("border-radius", cs.borderTopLeftRadius, "important");
@@ -637,61 +656,49 @@
     talkBtn.style.setProperty("box-shadow", cs.boxShadow, "important");
   }
 
-  function ensureBtn() {
-    let btn = document.getElementById("ujoo-talk-btn");
-    if (!btn) {
-      btn = document.createElement("button");
-      btn.id = "ujoo-talk-btn";
-      btn.type = "button";
-      btn.title = "카카오톡 열기";
-      btn.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
-        </svg>
-        <span id="ujoo-talk-badge">0</span>
-      `;
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openModal();
-      });
-      document.body.appendChild(btn);
-    } else if (btn.parentElement !== document.body) {
-      document.body.appendChild(btn);
-    }
-    return btn;
-  }
-
-  function tick(now) {
+  function mountWithMenuBtn() {
     injectStyles();
-    const existing = document.getElementById("ujoo-talk-btn");
-
     if (!isChatViewOpen()) {
-      if (existing) existing.remove();
-    } else {
-      const menuBtn = findMenuBtn();
-      if (!menuBtn) {
-        if (existing) existing.style.setProperty("display", "none", "important");
-      } else {
-        const btn = ensureBtn();
-        btn.style.setProperty("display", "inline-flex", "important");
-        syncBtnPosition(btn, menuBtn);
-
-        if (now - lastHeavySync > 250) {
-          lastHeavySync = now;
-          renderInlineCards();
-          updateBadge();
-        }
-      }
+      document.getElementById("ujoo-talk-btn")?.remove();
+      return;
     }
 
-    rafId = requestAnimationFrame(tick);
+    const menuBtn = findMenuBtn();
+    if (!menuBtn || !menuBtn.parentElement) return;
+
+    let wrap = menuBtn.closest("#ujoo-talk-wrap");
+    if (!wrap) {
+      wrap = document.createElement("span");
+      wrap.id = "ujoo-talk-wrap";
+      const parent = menuBtn.parentElement;
+      parent.insertBefore(wrap, menuBtn);
+      wrap.appendChild(menuBtn);
+    }
+
+    let talkBtn = wrap.querySelector("#ujoo-talk-btn") || document.getElementById("ujoo-talk-btn");
+    if (!talkBtn) {
+      talkBtn = createTalkBtn();
+    }
+    if (talkBtn.parentElement !== wrap || talkBtn.nextElementSibling !== menuBtn) {
+      wrap.insertBefore(talkBtn, menuBtn);
+    }
+
+    copyMenuStyle(talkBtn, menuBtn);
+    renderInlineCards();
+    updateBadge();
   }
 
-  rafId = requestAnimationFrame(tick);
+  mountWithMenuBtn();
+  const intervalId = setInterval(mountWithMenuBtn, 300);
 
   window.__ujooTalkCleanup = () => {
-    if (rafId !== null) cancelAnimationFrame(rafId);
+    clearInterval(intervalId);
+    const wrap = document.getElementById("ujoo-talk-wrap");
+    if (wrap && wrap.parentElement) {
+      const menuBtn = wrap.querySelector("button:not(#ujoo-talk-btn)");
+      if (menuBtn) wrap.parentElement.insertBefore(menuBtn, wrap);
+      wrap.remove();
+    }
     document.getElementById("ujoo-talk-btn")?.remove();
     document.getElementById("ujoo-talk-overlay")?.remove();
     document.getElementById("ujoo-talk-style")?.remove();
