@@ -26,7 +26,25 @@
   }
 
   function detectCharacterName() {
+    // 1순위: 우주챗 내부 DB에서 현재 열린 캐릭터 이름 직접 읽기
     try {
+      if (typeof db !== "undefined" && Array.isArray(db.characters) && typeof selectedChar !== "undefined" && selectedChar) {
+        const ch = db.characters.find((x) => x.id === selectedChar);
+        if (ch && ch.name) return String(ch.name).trim();
+      }
+    } catch (_) {}
+
+    // 2순위: 채팅방 헤더의 캐릭터명 DOM에서 직접 읽기
+    try {
+      const headName = document.querySelector(".chathead .grow b, .chathead b");
+      if (headName && headName.textContent.trim()) {
+        return headName.textContent.trim();
+      }
+    } catch (_) {}
+
+    // 3순위: 상단 텍스트 탐색 ('챗', '우주' 등 로고 조각 제외)
+    try {
+      const blacklist = /^(우주|챗|우주챗|캐릭터|프리셋|연결|로어북|페르소나|정규식|확장|<|≡|‹)$/;
       const cands = Array.from(document.querySelectorAll("header *, div, span, h1, h2, h3, strong")).filter((el) => {
         if (el.children.length > 0) return false;
         if (el.closest("#ujoo-talk-overlay, #ujoo-talk-btn, textarea, button")) return false;
@@ -37,7 +55,7 @@
       for (const el of cands) {
         const t = (el.textContent || "").trim();
         if (!t || t.length < 1 || t.length > 24) continue;
-        if (/^(우주|우주챗|캐릭터|프리셋|연결|로어북|페르소나|정규식|확장|<|≡|‹)$/.test(t)) continue;
+        if (blacklist.test(t)) continue;
         return t;
       }
     } catch (_) {}
@@ -129,7 +147,7 @@
   }
 
   // ---------------------------------------------------------
-  // 2) 스타일 (버튼 위치/크기/테두리는 JS에서 ≡ 버튼과 동기화)
+  // 2) 스타일
   // ---------------------------------------------------------
   function injectStyles() {
     if (document.getElementById("ujoo-talk-style")) return;
@@ -137,15 +155,15 @@
     style.id = "ujoo-talk-style";
     style.textContent = `
       #ujoo-talk-btn {
-        position: fixed !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        z-index: 9999 !important;
-        cursor: pointer !important;
-        box-sizing: border-box !important;
+        position: fixed;
+        margin: 0;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 9999;
+        cursor: pointer;
+        box-sizing: border-box;
       }
       #ujoo-talk-badge {
         position: absolute;
@@ -589,7 +607,7 @@
   window.__openUjooTalk = openModal;
 
   // ---------------------------------------------------------
-  // 5) 채팅방 화면에서 ≡ 메뉴 버튼과 크기/디자인/줄맞춤 통일
+  // 5) 채팅방 화면에서 ≡ 메뉴 버튼과 크기/디자인/줄맞춤 강제 동기화
   // ---------------------------------------------------------
   function findMenuBtn() {
     return Array.from(document.querySelectorAll("button")).find((b) => {
@@ -597,7 +615,7 @@
       const t = (b.textContent || "").trim();
       const label = b.getAttribute("aria-label") || "";
       const r = b.getBoundingClientRect();
-      return (t === "≡" || label.includes("메뉴")) && r.top >= 0 && r.top <= 90 && r.right >= window.innerWidth * 0.7;
+      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.top >= 0 && r.top <= 100 && r.right >= window.innerWidth * 0.65;
     });
   }
 
@@ -607,16 +625,16 @@
     const cs = window.getComputedStyle(menuBtn);
     const gap = 8;
 
-    talkBtn.style.width = `${mr.width}px`;
-    talkBtn.style.height = `${mr.height}px`;
-    talkBtn.style.top = `${mr.top}px`;
-    talkBtn.style.left = `${mr.left - mr.width - gap}px`;
-    talkBtn.style.right = "auto";
-    talkBtn.style.background = cs.backgroundColor;
-    talkBtn.style.border = `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`;
-    talkBtn.style.borderRadius = cs.borderTopLeftRadius;
-    talkBtn.style.color = cs.color;
-    talkBtn.style.boxShadow = cs.boxShadow;
+    talkBtn.style.setProperty("width", `${mr.width}px`, "important");
+    talkBtn.style.setProperty("height", `${mr.height}px`, "important");
+    talkBtn.style.setProperty("top", `${mr.top}px`, "important");
+    talkBtn.style.setProperty("left", `${mr.left - mr.width - gap}px`, "important");
+    talkBtn.style.setProperty("right", "auto", "important");
+    talkBtn.style.setProperty("background", cs.backgroundColor, "important");
+    talkBtn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
+    talkBtn.style.setProperty("border-radius", cs.borderTopLeftRadius, "important");
+    talkBtn.style.setProperty("color", cs.color, "important");
+    talkBtn.style.setProperty("box-shadow", cs.boxShadow, "important");
   }
 
   function syncBtn() {
