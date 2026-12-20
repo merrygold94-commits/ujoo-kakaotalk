@@ -9,6 +9,8 @@
   let lastReadCount = 0;
   let cachedCharAvatarUrl = "";
   let cachedCharName = "";
+  let rafId = null;
+  let lastHeavySync = 0;
 
   // ---------------------------------------------------------
   // 1) 유틸 / 캐릭터명 / 아바타 / 날짜·시간 파싱
@@ -144,7 +146,7 @@
   }
 
   // ---------------------------------------------------------
-  // 2) 스타일 (fixed로 두고 ≡ 버튼의 정확한 좌표·스타일을 실시간 추적)
+  // 2) 스타일 (fixed로 두고 rAF로 프레임 단위 1:1 동기화)
   // ---------------------------------------------------------
   function injectStyles() {
     if (document.getElementById("ujoo-talk-style")) return;
@@ -162,6 +164,7 @@
         cursor: pointer !important;
         box-sizing: border-box !important;
         transition: none !important;
+        will-change: transform, top, left !important;
       }
       #ujoo-talk-badge {
         position: absolute;
@@ -605,7 +608,7 @@
   window.__openUjooTalk = openModal;
 
   // ---------------------------------------------------------
-  // 5) fixed로 body에 두되, ≡ 버튼 좌표·스타일을 매번 정확히 추적
+  // 5) requestAnimationFrame으로 ≡ 버튼과 프레임 단위 1:1 동기화
   // ---------------------------------------------------------
   function findMenuBtn() {
     return Array.from(document.querySelectorAll("button")).find((b) => {
@@ -617,8 +620,7 @@
     });
   }
 
-  function applyMenuBtnStyle(talkBtn, menuBtn) {
-    if (!menuBtn) return;
+  function syncBtnPosition(talkBtn, menuBtn) {
     const mr = menuBtn.getBoundingClientRect();
     const cs = window.getComputedStyle(menuBtn);
     const gap = 8;
@@ -635,23 +637,8 @@
     talkBtn.style.setProperty("box-shadow", cs.boxShadow, "important");
   }
 
-  function syncBtn() {
-    injectStyles();
-    const existing = document.getElementById("ujoo-talk-btn");
-    if (!isChatViewOpen()) {
-      if (existing) existing.remove();
-      return;
-    }
-
-    const menuBtn = findMenuBtn();
-    if (!menuBtn) {
-      if (existing) existing.style.setProperty("display", "none", "important");
-      return;
-    }
-
-    renderInlineCards();
-
-    let btn = existing;
+  function ensureBtn() {
+    let btn = document.getElementById("ujoo-talk-btn");
     if (!btn) {
       btn = document.createElement("button");
       btn.id = "ujoo-talk-btn";
@@ -672,28 +659,39 @@
     } else if (btn.parentElement !== document.body) {
       document.body.appendChild(btn);
     }
-
-    btn.style.setProperty("display", "inline-flex", "important");
-    applyMenuBtnStyle(btn, menuBtn);
-    updateBadge();
+    return btn;
   }
 
-  const onMove = () => {
-    const btn = document.getElementById("ujoo-talk-btn");
-    const menuBtn = findMenuBtn();
-    if (btn && menuBtn) applyMenuBtnStyle(btn, menuBtn);
-  };
+  function tick(now) {
+    injectStyles();
+    const existing = document.getElementById("ujoo-talk-btn");
 
-  syncBtn();
-  const intervalId = setInterval(syncBtn, 150);
-  window.addEventListener("scroll", onMove, true);
-  window.addEventListener("resize", onMove);
-  document.addEventListener("click", () => setTimeout(onMove, 30), true);
+    if (!isChatViewOpen()) {
+      if (existing) existing.remove();
+    } else {
+      const menuBtn = findMenuBtn();
+      if (!menuBtn) {
+        if (existing) existing.style.setProperty("display", "none", "important");
+      } else {
+        const btn = ensureBtn();
+        btn.style.setProperty("display", "inline-flex", "important");
+        syncBtnPosition(btn, menuBtn);
+
+        if (now - lastHeavySync > 250) {
+          lastHeavySync = now;
+          renderInlineCards();
+          updateBadge();
+        }
+      }
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  rafId = requestAnimationFrame(tick);
 
   window.__ujooTalkCleanup = () => {
-    clearInterval(intervalId);
-    window.removeEventListener("scroll", onMove, true);
-    window.removeEventListener("resize", onMove);
+    if (rafId !== null) cancelAnimationFrame(rafId);
     document.getElementById("ujoo-talk-btn")?.remove();
     document.getElementById("ujoo-talk-overlay")?.remove();
     document.getElementById("ujoo-talk-style")?.remove();
