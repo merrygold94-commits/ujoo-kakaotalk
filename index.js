@@ -11,7 +11,7 @@
   let cachedCharName = "";
 
   // ---------------------------------------------------------
-  // 1) 유틸 / 캐릭터명 / 아바타 / 날짜·시간 파싱
+  // 1) 유틸 / 캐릭터명 / 아바타 / 범용 날짜·시간 파싱
   // ---------------------------------------------------------
   function escapeHtml(str) {
     return String(str || "")
@@ -119,7 +119,7 @@
 
   function format24ToKorean(hh, mm) {
     const h = parseInt(hh, 10);
-    if (Number.isNaN(h)) return `${hh}:${mm}`;
+    if (Number.isNaN(h) || h < 0 || h > 23) return `${hh}:${mm}`;
     const ampm = h < 12 ? "오전" : "오후";
     const hour12 = h % 12 === 0 ? 12 : h % 12;
     return `${ampm} ${hour12}:${mm}`;
@@ -128,12 +128,12 @@
   function normalizeDateLabel(raw) {
     if (!raw) return "";
     const s = String(raw).trim();
-    const kr = s.match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*([월화수목금토일])요일?)?/);
-    if (kr) {
-      const y = Number(kr[1]);
-      const m = Number(kr[2]);
-      const d = Number(kr[3]);
-      let weekday = kr[4] ? `${kr[4]}요일` : "";
+    const krFull = s.match(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*([월화수목금토일])요일?)?/);
+    if (krFull) {
+      const y = Number(krFull[1]);
+      const m = Number(krFull[2]);
+      const d = Number(krFull[3]);
+      let weekday = krFull[4] ? `${krFull[4]}요일` : "";
       if (!weekday) {
         const dt = new Date(y, m - 1, d);
         if (!Number.isNaN(dt.getTime())) {
@@ -142,6 +142,13 @@
       }
       return `${y}년 ${m}월 ${d}일 ${weekday}`.trim();
     }
+    const krShort = s.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*([월화수목금토일]요일))?/);
+    if (krShort) {
+      const m = Number(krShort[1]);
+      const d = Number(krShort[2]);
+      const wd = krShort[3] ? ` ${krShort[3]}` : "";
+      return `${m}월 ${d}일${wd}`;
+    }
     const iso = s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
     if (iso) {
       return normalizeDateLabel(`${iso[1]}년 ${iso[2]}월 ${iso[3]}일`);
@@ -149,25 +156,34 @@
     return s;
   }
 
-  function extractStoryTimeFromText(text) {
+  function extractStoryDateFromText(text) {
     if (!text) return "";
-    const labeled = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
-    if (labeled) return `${labeled[1]} ${parseInt(labeled[2], 10)}:${labeled[3]}`;
-    const h24Labeled = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
-    if (h24Labeled) return format24ToKorean(h24Labeled[1], h24Labeled[2]);
-    const inline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
-    if (inline) return `${inline[1]} ${parseInt(inline[2], 10)}:${inline[3]}`;
+    const labeled = text.match(/(?:📅\s*)?(?:날짜|date)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
+    if (labeled) {
+      const norm = normalizeDateLabel(labeled[1]);
+      if (norm) return norm;
+    }
+    const krFull = text.match(/(\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일(?:\s*[월화수목금토일]요일)?)/);
+    if (krFull) return normalizeDateLabel(krFull[1]);
+    const iso = text.match(/\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/);
+    if (iso) return normalizeDateLabel(iso[1]);
+    const krShort = text.match(/(\d{1,2}\s*월\s*\d{1,2}\s*일\s*[월화수목금토일]요일)/);
+    if (krShort) return normalizeDateLabel(krShort[1]);
     return "";
   }
 
-  function extractStoryDateFromText(text) {
+  function extractStoryTimeFromText(text) {
     if (!text) return "";
-    const labeledKr = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*[월화수목금토일]요일)?)/);
-    if (labeledKr) return normalizeDateLabel(labeledKr[1]);
-    const labeledIso = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/);
-    if (labeledIso) return normalizeDateLabel(labeledIso[1]);
-    const bareKr = text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*[월화수목금토일]요일)?)/);
-    if (bareKr) return normalizeDateLabel(bareKr[1]);
+    const labeled = text.match(/(?:⏰\s*)?(?:시간|time)\s*[:：=]\s*["']?([^"'\n<]+)["']?/i);
+    if (labeled) {
+      const val = labeled[1].trim();
+      const ampm = val.match(/(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+      if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
+      const h24 = val.match(/\b([01]?\d|2[0-3])\s*[:：]\s*(\d{2})\b/);
+      if (h24) return format24ToKorean(h24[1], h24[2]);
+    }
+    const ampmInline = text.match(/\b(오전|오후)\s*(\d{1,2}):(\d{2})\b/);
+    if (ampmInline) return `${ampmInline[1]} ${parseInt(ampmInline[2], 10)}:${ampmInline[3]}`;
     return "";
   }
 
@@ -233,7 +249,6 @@
       }
       .slt-inline-card:active { transform: scale(0.99); }
       .slt-inline-date {
-        align-self: center;
         text-align: center;
         margin: 0 auto 8px;
         padding: 3px 10px;
@@ -365,7 +380,7 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 날짜/시간 연동)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 범용 날짜/시간)
   // ---------------------------------------------------------
   function buildCardHtml(sender, lines, storyTime, storyDate, showDateDivider) {
     const isMe = sender === "나";
@@ -410,16 +425,16 @@
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
-      const ft = extractStoryTimeFromText(txt);
+      const htmlRaw = el.innerHTML || "";
       const fd = extractStoryDateFromText(txt);
+      const ft = extractStoryTimeFromText(txt);
       if (fd) currentDate = fd;
       if (ft) currentTime = ft;
 
-      const html = el.innerHTML;
-      if (!html.includes("&lt;talk") && !html.includes("<talk") && !html.includes("[카톡")) continue;
+      if (!htmlRaw.includes("&lt;talk") && !htmlRaw.includes("<talk") && !htmlRaw.includes("[카톡")) continue;
 
       let prevCardDate = "";
-      const replaced = html
+      const replaced = htmlRaw
         .replace(
           /(?:<|&lt;)talk(?:\s+([^>]*?))?\s*(?:>|&gt;)([\s\S]*?)(?:<|&lt;)\/talk(?:>|&gt;)/gi,
           (_, rawAttrs, body) => {
@@ -458,7 +473,7 @@
           return lines.length ? buildCardHtml(sender, lines, tagTime, tagDate, showDate) : "";
         });
 
-      if (replaced !== html) el.innerHTML = replaced;
+      if (replaced !== htmlRaw) el.innerHTML = replaced;
     }
     updateBadge();
   }
