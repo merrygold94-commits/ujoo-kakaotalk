@@ -37,7 +37,10 @@
   }
 
   function isChatViewOpen() {
-    return Boolean(document.getElementById("composer"));
+    const hasOpenModal = Array.from(document.querySelectorAll(".modalfoot")).some(
+      (el) => el.offsetParent !== null
+    );
+    return Boolean(document.getElementById("composer")) && !hasOpenModal;
   }
 
   function detectCharacterName() {
@@ -274,7 +277,7 @@
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
-        z-index: 9999 !important;
+        z-index: 100 !important;
         cursor: pointer !important;
         box-sizing: border-box !important;
         transition: none !important;
