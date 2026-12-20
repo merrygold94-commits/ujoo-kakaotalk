@@ -842,7 +842,7 @@
 
   function findMenuBtn() {
     const headBtn = Array.from(document.querySelectorAll(".chathead button, .chat-topless button, button")).find((b) => {
-      if (b.id === "ujoo-talk-btn") return false;
+      if (b.id === "ujoo-talk-btn" || b.id === "ujoo-ghost-toggle-btn" || b.id === "ujoo-ghost-cfg-btn") return false;
       const t = (b.textContent || "").trim();
       const label = b.getAttribute("aria-label") || "";
       const r = b.getBoundingClientRect();
@@ -864,10 +864,16 @@
     const cs = window.getComputedStyle(menuBtn);
     const gap = 8;
 
+    const ghostBtn = document.getElementById("ujoo-ghost-toggle-btn");
+    const cfgBtn = document.getElementById("ujoo-ghost-cfg-btn");
+    const extraBtns =
+      (ghostBtn && ghostBtn.style.display !== "none" ? 1 : 0) +
+      (cfgBtn && cfgBtn.style.display !== "none" ? 1 : 0);
+
     talkBtn.style.setProperty("width", `${mr.width}px`, "important");
     talkBtn.style.setProperty("height", `${mr.height}px`, "important");
     talkBtn.style.setProperty("top", `${mr.top}px`, "important");
-    talkBtn.style.setProperty("left", `${Math.max(8, mr.left - mr.width - gap)}px`, "important");
+    talkBtn.style.setProperty("left", `${Math.max(8, mr.left - (mr.width + gap) * (1 + extraBtns))}px`, "important");
     talkBtn.style.setProperty("right", "auto", "important");
     talkBtn.style.setProperty("background", cs.backgroundColor, "important");
     talkBtn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
