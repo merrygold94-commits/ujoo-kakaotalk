@@ -1,0 +1,650 @@
+(function () {
+  if (typeof window.__ujooTalkCleanup === "function") {
+    try { window.__ujooTalkCleanup(); } catch (_) {}
+  }
+
+  const READ_COUNT_PREFIX = "ujoo_talk_read_v1_";
+  let queuedMessages = [];
+  let activeRoomKey = "";
+  let lastReadCount = 0;
+  let cachedCharAvatarUrl = "";
+  let cachedCharName = "";
+
+  // ---------------------------------------------------------
+  // 1) 유틸 / 캐릭터명 / 아바타 / 날짜·시간 파싱
+  // ---------------------------------------------------------
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function isChatViewOpen() {
+    const tas = Array.from(document.querySelectorAll("textarea"));
+    return tas.some((ta) => {
+      if (ta.closest("#ujoo-talk-overlay")) return false;
+      const r = ta.getBoundingClientRect();
+      return r.width > 80 && r.height > 10 && window.getComputedStyle(ta).visibility !== "hidden";
+    });
+  }
+
+  function detectCharacterName() {
+    try {
+      const cands = Array.from(document.querySelectorAll("header *, div, span, h1, h2, h3, strong")).filter((el) => {
+        if (el.children.length > 0) return false;
+        if (el.closest("#ujoo-talk-overlay, #ujoo-talk-btn, textarea, button")) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return false;
+        return r.top >= 0 && r.top <= 80 && r.left >= 28 && r.left <= window.innerWidth * 0.72;
+      });
+      for (const el of cands) {
+        const t = (el.textContent || "").trim();
+        if (!t || t.length < 1 || t.length > 24) continue;
+        if (/^(우주|우주챗|캐릭터|프리셋|연결|로어북|페르소나|정규식|확장|<|≡|‹)$/.test(t)) continue;
+        return t;
+      }
+    } catch (_) {}
+    return "상대방";
+  }
+
+  function scanAvatarFromDom() {
+    try {
+      const name = detectCharacterName();
+      if (name !== cachedCharName) {
+        cachedCharName = name;
+        cachedCharAvatarUrl = "";
+      }
+      const imgs = Array.from(document.querySelectorAll("img")).filter((img) => {
+        if (img.closest("#ujoo-talk-overlay, .slt-inline-card")) return false;
+        const src = img.currentSrc || img.src || "";
+        if (!src || src.startsWith("data:image/svg")) return false;
+        const r = img.getBoundingClientRect();
+        return r.width >= 20 && r.width <= 80 && r.height >= 20 && r.height <= 80;
+      });
+      if (imgs.length > 0) {
+        cachedCharAvatarUrl = imgs[imgs.length - 1].currentSrc || imgs[imgs.length - 1].src;
+      }
+    } catch (_) {}
+    return cachedCharAvatarUrl;
+  }
+
+  function renderAvatarHtml(sender, avatarClass) {
+    const isMainChar =
+      sender !== "나" &&
+      (!cachedCharName ||
+        cachedCharName === "상대방" ||
+        sender.includes(cachedCharName) ||
+        cachedCharName.includes(sender));
+    if (isMainChar && cachedCharAvatarUrl) {
+      return `<div class="${avatarClass}"><img src="${escapeHtml(cachedCharAvatarUrl)}" alt="${escapeHtml(sender)}" /></div>`;
+    }
+    return `<div class="${avatarClass}">${escapeHtml(sender.charAt(0))}</div>`;
+  }
+
+  function getRoomKey() {
+    return READ_COUNT_PREFIX + encodeURIComponent(`${location.pathname}${location.search}::${detectCharacterName()}`);
+  }
+
+  function loadSavedReadCount(key) {
+    try {
+      const n = parseInt(localStorage.getItem(key) || "0", 10);
+      return Number.isNaN(n) ? 0 : Math.max(0, n);
+    } catch (_) { return 0; }
+  }
+
+  function saveReadCount(key, count) {
+    try { localStorage.setItem(key, String(Math.max(0, count))); } catch (_) {}
+  }
+
+  function syncRoomState() {
+    const key = getRoomKey();
+    if (key !== activeRoomKey) {
+      activeRoomKey = key;
+      queuedMessages = [];
+      lastReadCount = loadSavedReadCount(activeRoomKey);
+    }
+  }
+
+  function format24ToKorean(hh, mm) {
+    const h = parseInt(hh, 10);
+    if (Number.isNaN(h)) return `${hh}:${mm}`;
+    const ampm = h < 12 ? "오전" : "오후";
+    const hour12 = h % 12 === 0 ? 12 : h % 12;
+    return `${ampm} ${hour12}:${mm}`;
+  }
+
+  function extractStoryTimeFromText(text) {
+    if (!text) return "";
+    const ampm = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(오전|오후)\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    if (ampm) return `${ampm[1]} ${parseInt(ampm[2], 10)}:${ampm[3]}`;
+    const h24 = text.match(/(?:⏰\s*)?시간\s*[:：]\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+    if (h24) return format24ToKorean(h24[1], h24[2]);
+    return "";
+  }
+
+  function extractStoryDateFromText(text) {
+    if (!text) return "";
+    const kr = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*[월화수목금토일]요일)?)/);
+    if (kr) return kr[1].trim();
+    const iso = text.match(/(?:📅\s*)?날짜\s*[:：]\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/);
+    if (iso) return iso[1].trim();
+    return "";
+  }
+
+  // ---------------------------------------------------------
+  // 2) 스타일 (원본 루미버스 카톡 UI 그대로)
+  // ---------------------------------------------------------
+  function injectStyles() {
+    if (document.getElementById("ujoo-talk-style")) return;
+    const style = document.createElement("style");
+    style.id = "ujoo-talk-style";
+    style.textContent = `
+      #ujoo-talk-btn {
+        position: fixed !important;
+        top: 10px !important;
+        right: 58px !important;
+        width: 38px !important;
+        height: 38px !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        z-index: 9999 !important;
+        background: rgba(255, 255, 255, 0.06) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        border-radius: 11px !important;
+        color: #d4d4d8 !important;
+        cursor: pointer !important;
+        box-sizing: border-box !important;
+      }
+      #ujoo-talk-badge {
+        position: absolute;
+        top: -3px;
+        right: -3px;
+        min-width: 15px;
+        height: 15px;
+        padding: 0 4px;
+        border-radius: 99px;
+        background: #ff4d4f;
+        color: #fff;
+        font-size: 9.5px;
+        font-weight: 800;
+        line-height: 15px;
+        text-align: center;
+        display: none;
+        pointer-events: none;
+      }
+
+      /* 지문 내 인라인 카드 */
+      .slt-inline-card {
+        margin: 12px 0;
+        padding: 12px 13px;
+        border-radius: 16px;
+        background: #bacee0;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+        font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+        cursor: pointer;
+        transition: transform 0.12s;
+      }
+      .slt-inline-card:active { transform: scale(0.99); }
+      .slt-inline-group { display: flex; align-items: flex-start; gap: 8px; }
+      .slt-inline-group.is-me { justify-content: flex-end; }
+      .slt-inline-avatar {
+        width: 36px; height: 36px; border-radius: 14px;
+        background: #ffffff; color: #191919; font-weight: 800; font-size: 14px;
+        display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+        overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+      }
+      .slt-inline-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .slt-inline-col { display: flex; flex-direction: column; gap: 5px; max-width: 82%; }
+      .slt-inline-name { font-size: 11.5px; font-weight: 600; color: rgba(0,0,0,0.72); margin-bottom: -1px; }
+      .slt-inline-row { display: flex; align-items: flex-end; gap: 5px; }
+      .slt-inline-group.is-me .slt-inline-row { flex-direction: row-reverse; }
+      .slt-inline-bubble {
+        padding: 8px 12px; border-radius: 14px; background: #ffffff; color: #191919;
+        font-size: 13.5px; line-height: 1.42; word-break: break-word;
+        box-shadow: 0 1px 1px rgba(0,0,0,0.06);
+      }
+      .slt-inline-group.is-me .slt-inline-bubble { background: #fee500; }
+      .slt-inline-time { font-size: 10px; color: rgba(0,0,0,0.55); white-space: nowrap; flex-shrink: 0; }
+
+      /* 카톡 팝업 창 */
+      #ujoo-talk-overlay {
+        position: fixed !important; inset: 0 !important; z-index: 2147483646 !important;
+        background: rgba(0,0,0,0.65) !important; backdrop-filter: blur(4px) !important;
+        display: none; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box;
+      }
+      #ujoo-talk-modal {
+        width: 100%; max-width: 390px; height: 84vh; max-height: 700px;
+        border-radius: 22px; background: #bacee0; display: flex; flex-direction: column;
+        overflow: hidden; box-shadow: 0 22px 54px rgba(0,0,0,0.75);
+        font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      }
+      .slt-kakao-header {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 12px 14px; background: #bacee0; color: #191919; flex-shrink: 0;
+      }
+      .slt-kh-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .slt-kh-back {
+        border: none; background: transparent; color: #191919; padding: 4px; cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .slt-kh-title {
+        font-size: 16px; font-weight: 700; color: #191919;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .slt-kh-right { display: flex; align-items: center; gap: 12px; color: #191919; opacity: 0.85; }
+      .slt-modal-body {
+        flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        padding: 6px 12px 14px; display: flex; flex-direction: column; gap: 10px;
+      }
+      .slt-date-divider {
+        align-self: center; margin: 4px 0; padding: 4px 12px; border-radius: 999px;
+        background: rgba(0,0,0,0.16); color: #fff; font-size: 11px; font-weight: 600;
+      }
+      .slt-empty-notice {
+        margin: auto; text-align: center; color: rgba(0,0,0,0.68); font-size: 12.5px; line-height: 1.55;
+        background: rgba(255,255,255,0.45); padding: 15px 18px; border-radius: 14px;
+      }
+      .slt-msg-group { display: flex; align-items: flex-start; gap: 8px; }
+      .slt-msg-group.is-me { justify-content: flex-end; }
+      .slt-msg-avatar {
+        width: 36px; height: 36px; border-radius: 14px;
+        background: #ffffff; color: #191919; font-weight: 800; font-size: 14px;
+        display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+        overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+      }
+      .slt-msg-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .slt-msg-col { display: flex; flex-direction: column; gap: 5px; max-width: 78%; }
+      .slt-msg-sender { font-size: 12px; font-weight: 500; color: rgba(0,0,0,0.72); margin-bottom: -1px; }
+      .slt-msg-bubble-row { display: flex; align-items: flex-end; gap: 5px; }
+      .slt-msg-group.is-me .slt-msg-bubble-row { flex-direction: row-reverse; }
+      .slt-msg-bubble {
+        padding: 8px 12px; border-radius: 14px; background: #ffffff; color: #191919;
+        font-size: 13.5px; line-height: 1.42; word-break: break-word;
+        box-shadow: 0 1px 1px rgba(0,0,0,0.05);
+      }
+      .slt-msg-group.is-me .slt-msg-bubble { background: #fee500; }
+      .slt-msg-group.is-queued .slt-msg-bubble { opacity: 0.9; border: 1.5px dashed rgba(0,0,0,0.35); }
+      .slt-msg-time { font-size: 10px; color: rgba(0,0,0,0.55); white-space: nowrap; flex-shrink: 0; margin-bottom: 1px; }
+      .slt-del-queue {
+        border: none; background: rgba(0,0,0,0.16); color: #191919; border-radius: 50%;
+        width: 17px; height: 17px; font-size: 10px; line-height: 17px; text-align: center;
+        cursor: pointer; padding: 0; flex-shrink: 0;
+      }
+      .slt-modal-footer {
+        background: #ffffff; padding: 7px 10px 10px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+      }
+      .slt-queue-bar {
+        display: none; align-items: center; justify-content: space-between;
+        background: #fff9db; border: 1px solid #fcc419; border-radius: 10px;
+        padding: 6px 10px; font-size: 12px; font-weight: 600; color: #191919;
+      }
+      .slt-send-batch-btn {
+        border: none; background: #fee500; color: #191919; font-weight: 800;
+        font-size: 12px; padding: 5px 11px; border-radius: 7px; cursor: pointer;
+      }
+      .slt-kakao-input-bar { display: flex; align-items: center; gap: 8px; }
+      .slt-plus-btn {
+        width: 30px; height: 30px; border-radius: 50%; border: none;
+        background: #f1f3f5; color: #495057; font-size: 20px; line-height: 1;
+        display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+      }
+      .slt-capsule {
+        flex: 1; display: flex; align-items: center; background: #f1f3f5;
+        border-radius: 20px; padding: 4px 6px 4px 13px; gap: 6px;
+      }
+      #slt-input {
+        flex: 1; border: none; background: transparent; font-size: 13.5px; color: #191919; outline: none; min-width: 0;
+      }
+      #slt-input::placeholder { color: #adb5bd; }
+      .slt-emoji-icon { color: #868e96; display: flex; align-items: center; flex-shrink: 0; }
+      #slt-add-btn {
+        border: none; border-radius: 14px; padding: 5px 11px;
+        background: #fee500; color: #191919; font-weight: 800; font-size: 12px; cursor: pointer; flex-shrink: 0;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // ---------------------------------------------------------
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] 둘 다 지원)
+  // ---------------------------------------------------------
+  function buildCardHtml(sender, lines, storyTime, storyDate) {
+    const isMe = sender === "나";
+    const rowsHtml = lines
+      .map((line, idx) => `
+        <div class="slt-inline-row">
+          <div class="slt-inline-bubble">${escapeHtml(line)}</div>
+          ${idx === lines.length - 1 && storyTime ? `<span class="slt-inline-time">${escapeHtml(storyTime)}</span>` : ""}
+        </div>
+      `)
+      .join("");
+
+    return `
+      <div class="slt-inline-card" data-sender="${escapeHtml(sender)}" data-date="${escapeHtml(storyDate || "")}" onclick="window.__openUjooTalk && window.__openUjooTalk()">
+        <div class="slt-inline-group ${isMe ? "is-me" : ""}">
+          ${!isMe ? renderAvatarHtml(sender, "slt-inline-avatar") : ""}
+          <div class="slt-inline-col">
+            ${!isMe ? `<div class="slt-inline-name">${escapeHtml(sender)}</div>` : ""}
+            ${rowsHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function getMessageElements() {
+    return Array.from(document.querySelectorAll(".msg, .message, [data-role], article")).filter((el) => {
+      if (el.closest("#ujoo-talk-overlay, textarea, input")) return false;
+      if (el.parentElement?.closest(".msg, .message, article")) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 60 && r.height > 10;
+    });
+  }
+
+  function renderInlineCards() {
+    scanAvatarFromDom();
+    const defaultChar = detectCharacterName();
+    let latestTime = "";
+    let latestDate = "";
+
+    for (const el of getMessageElements()) {
+      const txt = el.textContent || "";
+      const ft = extractStoryTimeFromText(txt);
+      const fd = extractStoryDateFromText(txt);
+      if (ft) latestTime = ft;
+      if (fd) latestDate = fd;
+
+      const html = el.innerHTML;
+      if (!html.includes("&lt;talk") && !html.includes("<talk") && !html.includes("[카톡")) continue;
+
+      const replaced = html
+        .replace(
+          /(?:<|&lt;)talk(?:\s+sender=(?:"|&quot;|')([^"'&]+)(?:"|&quot;|'))?\s*(?:>|&gt;)([\s\S]*?)(?:<|&lt;)\/talk(?:>|&gt;)/gi,
+          (_, s, body) => {
+            const sender = (s || defaultChar).trim();
+            const lines = body
+              .replace(/<br\s*\/?>/gi, "\n")
+              .replace(/<[^>]+>/g, "")
+              .split(/\n+|\|\|/)
+              .map((v) => v.trim())
+              .filter(Boolean);
+            return lines.length ? buildCardHtml(sender, lines, latestTime, latestDate) : "";
+          }
+        )
+        .replace(/\[카톡(?:\s*:\s*([^\]]+))?\]([\s\S]*?)\[\/카톡\]/gi, (_, s, body) => {
+          const sender = (s || defaultChar).trim();
+          const lines = body
+            .replace(/<br\s*\/?>/gi, "\n")
+            .replace(/<[^>]+>/g, "")
+            .split(/\n+|\|\|/)
+            .map((v) => v.trim())
+            .filter(Boolean);
+          return lines.length ? buildCardHtml(sender, lines, latestTime, latestDate) : "";
+        });
+
+      if (replaced !== html) el.innerHTML = replaced;
+    }
+    updateBadge();
+  }
+
+  function collectGroups() {
+    syncRoomState();
+    const groups = [];
+    for (const el of getMessageElements()) {
+      el.querySelectorAll(".slt-inline-card").forEach((card) => {
+        const sender = card.dataset.sender || detectCharacterName();
+        const lines = Array.from(card.querySelectorAll(".slt-inline-bubble"))
+          .map((b) => b.textContent.trim())
+          .filter(Boolean);
+        const time = card.querySelector(".slt-inline-time")?.textContent?.trim() || "";
+        const date = card.dataset.date || "";
+        if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time, date });
+      });
+    }
+    return groups;
+  }
+
+  function updateBadge() {
+    syncRoomState();
+    const badge = document.getElementById("ujoo-talk-badge");
+    if (!badge) return;
+    const incoming = collectGroups()
+      .filter((g) => !g.isMe)
+      .reduce((a, g) => a + g.lines.length, 0);
+    if (incoming < lastReadCount) {
+      lastReadCount = incoming;
+      saveReadCount(activeRoomKey, lastReadCount);
+    }
+    const unread = Math.max(0, incoming - lastReadCount);
+    badge.textContent = String(unread);
+    badge.style.display = unread > 0 ? "block" : "none";
+  }
+
+  // ---------------------------------------------------------
+  // 4) 카톡 팝업 모달
+  // ---------------------------------------------------------
+  function ensureModal() {
+    if (document.getElementById("ujoo-talk-overlay")) return;
+    const overlay = document.createElement("div");
+    overlay.id = "ujoo-talk-overlay";
+    overlay.innerHTML = `
+      <div id="ujoo-talk-modal">
+        <div class="slt-kakao-header">
+          <div class="slt-kh-left">
+            <button type="button" class="slt-kh-back" id="slt-close-btn" title="닫기">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/>
+              </svg>
+            </button>
+            <span class="slt-kh-title" id="slt-room-title">카카오톡</span>
+          </div>
+          <div class="slt-kh-right">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+            </svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+            </svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </div>
+        </div>
+        <div class="slt-modal-body" id="slt-modal-body"></div>
+        <div class="slt-modal-footer">
+          <div class="slt-queue-bar" id="slt-queue-bar">
+            <span id="slt-queue-count">보낼 카톡 0개 대기 중</span>
+            <button type="button" class="slt-send-batch-btn" id="slt-send-batch-btn">채팅창에 추가하기 ✦</button>
+          </div>
+          <div class="slt-kakao-input-bar">
+            <button type="button" class="slt-plus-btn" title="첨부">+</button>
+            <div class="slt-capsule">
+              <input type="text" id="slt-input" placeholder="메시지 입력" autocomplete="off" />
+              <span class="slt-emoji-icon">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>
+                </svg>
+              </span>
+              <button type="button" id="slt-add-btn">추가</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) closeModal(); });
+    overlay.querySelector("#slt-close-btn").addEventListener("click", closeModal);
+
+    const input = overlay.querySelector("#slt-input");
+    const push = () => {
+      const v = input.value.trim();
+      if (!v) return;
+      queuedMessages.push(v);
+      input.value = "";
+      renderModalBody();
+      input.focus();
+    };
+    overlay.querySelector("#slt-add-btn").addEventListener("click", push);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); push(); }
+    });
+    overlay.querySelector("#slt-send-batch-btn").addEventListener("click", sendQueuedMessages);
+  }
+
+  function renderModalBody() {
+    syncRoomState();
+    scanAvatarFromDom();
+    const body = document.getElementById("slt-modal-body");
+    const title = document.getElementById("slt-room-title");
+    const qBar = document.getElementById("slt-queue-bar");
+    const qCnt = document.getElementById("slt-queue-count");
+    if (!body) return;
+    if (title) title.textContent = detectCharacterName();
+
+    const groups = collectGroups();
+    lastReadCount = groups.filter((g) => !g.isMe).reduce((a, g) => a + g.lines.length, 0);
+    saveReadCount(activeRoomKey, lastReadCount);
+    updateBadge();
+
+    body.innerHTML = "";
+    if (!groups.length && !queuedMessages.length) {
+      body.innerHTML = `
+        <div class="slt-empty-notice">
+          아직 주고받은 카톡이 없습니다.<br/><br/>
+          아래 입력창에서 보낼 말을 여러 번 <b>[추가]</b>한 뒤<br/>
+          <b>[채팅창에 추가하기 ✦]</b>를 누르면<br/>
+          하단 입력창에 연속 카톡이 추가됩니다.
+        </div>
+      `;
+    } else {
+      let lastDate = "";
+      for (const grp of groups) {
+        if (grp.date && grp.date !== lastDate) {
+          lastDate = grp.date;
+          const d = document.createElement("div");
+          d.className = "slt-date-divider";
+          d.textContent = grp.date;
+          body.appendChild(d);
+        }
+        const gEl = document.createElement("div");
+        gEl.className = `slt-msg-group ${grp.isMe ? "is-me" : ""}`;
+        const rowsHtml = grp.lines
+          .map((line, idx) => `
+            <div class="slt-msg-bubble-row">
+              <div class="slt-msg-bubble">${escapeHtml(line)}</div>
+              ${idx === grp.lines.length - 1 && grp.time ? `<span class="slt-msg-time">${escapeHtml(grp.time)}</span>` : ""}
+            </div>
+          `)
+          .join("");
+        gEl.innerHTML = grp.isMe
+          ? `<div class="slt-msg-col">${rowsHtml}</div>`
+          : `${renderAvatarHtml(grp.sender, "slt-msg-avatar")}<div class="slt-msg-col"><div class="slt-msg-sender">${escapeHtml(grp.sender)}</div>${rowsHtml}</div>`;
+        body.appendChild(gEl);
+      }
+
+      if (queuedMessages.length) {
+        const q = document.createElement("div");
+        q.className = "slt-msg-group is-me is-queued";
+        const col = document.createElement("div");
+        col.className = "slt-msg-col";
+        queuedMessages.forEach((txt, idx) => {
+          const row = document.createElement("div");
+          row.className = "slt-msg-bubble-row";
+          row.innerHTML = `<div class="slt-msg-bubble">${escapeHtml(txt)}</div><button type="button" class="slt-del-queue" title="삭제">✕</button>`;
+          row.querySelector(".slt-del-queue").addEventListener("click", (e) => {
+            e.stopPropagation();
+            queuedMessages.splice(idx, 1);
+            renderModalBody();
+          });
+          col.appendChild(row);
+        });
+        q.appendChild(col);
+        body.appendChild(q);
+      }
+    }
+
+    if (queuedMessages.length) {
+      qBar.style.display = "flex";
+      qCnt.textContent = `보낼 카톡 ${queuedMessages.length}개 대기 중`;
+    } else {
+      qBar.style.display = "none";
+    }
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+  }
+
+  function sendQueuedMessages() {
+    if (!queuedMessages.length) return;
+    const packed = `<talk sender="나">${queuedMessages.join(" || ")}</talk>`;
+    queuedMessages = [];
+    closeModal();
+    const ta = document.querySelector("textarea");
+    if (!ta) return;
+    const next = ta.value.trim() ? `${ta.value.replace(/\s+$/, "")}\n${packed}` : packed;
+    ta.value = next;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.focus();
+  }
+
+  function openModal() {
+    ensureModal();
+    renderModalBody();
+    const o = document.getElementById("ujoo-talk-overlay");
+    if (o) o.style.display = "flex";
+  }
+
+  function closeModal() {
+    const o = document.getElementById("ujoo-talk-overlay");
+    if (o) o.style.display = "none";
+  }
+
+  window.__openUjooTalk = openModal;
+
+  // ---------------------------------------------------------
+  // 5) 채팅방 화면에서만 상단 버튼 표시
+  // ---------------------------------------------------------
+  function syncBtn() {
+    injectStyles();
+    const existing = document.getElementById("ujoo-talk-btn");
+    if (!isChatViewOpen()) {
+      if (existing) existing.remove();
+      return;
+    }
+    renderInlineCards();
+    if (existing) {
+      updateBadge();
+      return;
+    }
+    const btn = document.createElement("button");
+    btn.id = "ujoo-talk-btn";
+    btn.type = "button";
+    btn.title = "카카오톡 열기";
+    btn.innerHTML = `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+      </svg>
+      <span id="ujoo-talk-badge">0</span>
+    `;
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openModal();
+    });
+    document.body.appendChild(btn);
+    updateBadge();
+  }
+
+  syncBtn();
+  const intervalId = setInterval(syncBtn, 400);
+
+  window.__ujooTalkCleanup = () => {
+    clearInterval(intervalId);
+    document.getElementById("ujoo-talk-btn")?.remove();
+    document.getElementById("ujoo-talk-overlay")?.remove();
+    document.getElementById("ujoo-talk-style")?.remove();
+  };
+})();
