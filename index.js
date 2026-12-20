@@ -22,12 +22,7 @@
   }
 
   function isChatViewOpen() {
-    const tas = Array.from(document.querySelectorAll("textarea"));
-    return tas.some((ta) => {
-      if (ta.closest("#ujoo-talk-overlay")) return false;
-      const r = ta.getBoundingClientRect();
-      return r.width > 80 && r.height > 10 && window.getComputedStyle(ta).visibility !== "hidden";
-    });
+    return Boolean(document.getElementById("composer"));
   }
 
   function detectCharacterName() {
@@ -134,7 +129,7 @@
   }
 
   // ---------------------------------------------------------
-  // 2) 스타일 (원본 루미버스 카톡 UI 그대로)
+  // 2) 스타일 (버튼 위치/크기/테두리는 JS에서 ≡ 버튼과 동기화)
   // ---------------------------------------------------------
   function injectStyles() {
     if (document.getElementById("ujoo-talk-style")) return;
@@ -143,20 +138,12 @@
     style.textContent = `
       #ujoo-talk-btn {
         position: fixed !important;
-        top: 10px !important;
-        right: 58px !important;
-        width: 38px !important;
-        height: 38px !important;
         margin: 0 !important;
         padding: 0 !important;
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
         z-index: 9999 !important;
-        background: rgba(255, 255, 255, 0.06) !important;
-        border: 1px solid rgba(255, 255, 255, 0.14) !important;
-        border-radius: 11px !important;
-        color: #d4d4d8 !important;
         cursor: pointer !important;
         box-sizing: border-box !important;
       }
@@ -338,12 +325,9 @@
   }
 
   function getMessageElements() {
-    return Array.from(document.querySelectorAll(".msg, .message, [data-role], article")).filter((el) => {
-      if (el.closest("#ujoo-talk-overlay, textarea, input")) return false;
-      if (el.parentElement?.closest(".msg, .message, article")) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 60 && r.height > 10;
-    });
+    const box = document.getElementById("messages");
+    if (!box) return [];
+    return Array.from(box.querySelectorAll(".bubble"));
   }
 
   function renderInlineCards() {
@@ -582,7 +566,7 @@
     const packed = `<talk sender="나">${queuedMessages.join(" || ")}</talk>`;
     queuedMessages = [];
     closeModal();
-    const ta = document.querySelector("textarea");
+    const ta = document.getElementById("composer") || document.querySelector("textarea");
     if (!ta) return;
     const next = ta.value.trim() ? `${ta.value.replace(/\s+$/, "")}\n${packed}` : packed;
     ta.value = next;
@@ -605,8 +589,36 @@
   window.__openUjooTalk = openModal;
 
   // ---------------------------------------------------------
-  // 5) 채팅방 화면에서만 상단 버튼 표시
+  // 5) 채팅방 화면에서 ≡ 메뉴 버튼과 크기/디자인/줄맞춤 통일
   // ---------------------------------------------------------
+  function findMenuBtn() {
+    return Array.from(document.querySelectorAll("button")).find((b) => {
+      if (b.id === "ujoo-talk-btn") return false;
+      const t = (b.textContent || "").trim();
+      const label = b.getAttribute("aria-label") || "";
+      const r = b.getBoundingClientRect();
+      return (t === "≡" || label.includes("메뉴")) && r.top >= 0 && r.top <= 90 && r.right >= window.innerWidth * 0.7;
+    });
+  }
+
+  function applyMenuBtnStyle(talkBtn, menuBtn) {
+    if (!menuBtn) return;
+    const mr = menuBtn.getBoundingClientRect();
+    const cs = window.getComputedStyle(menuBtn);
+    const gap = 8;
+
+    talkBtn.style.width = `${mr.width}px`;
+    talkBtn.style.height = `${mr.height}px`;
+    talkBtn.style.top = `${mr.top}px`;
+    talkBtn.style.left = `${mr.left - mr.width - gap}px`;
+    talkBtn.style.right = "auto";
+    talkBtn.style.background = cs.backgroundColor;
+    talkBtn.style.border = `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`;
+    talkBtn.style.borderRadius = cs.borderTopLeftRadius;
+    talkBtn.style.color = cs.color;
+    talkBtn.style.boxShadow = cs.boxShadow;
+  }
+
   function syncBtn() {
     injectStyles();
     const existing = document.getElementById("ujoo-talk-btn");
@@ -615,16 +627,20 @@
       return;
     }
     renderInlineCards();
+
+    const menuBtn = findMenuBtn();
     if (existing) {
+      applyMenuBtnStyle(existing, menuBtn);
       updateBadge();
       return;
     }
+
     const btn = document.createElement("button");
     btn.id = "ujoo-talk-btn";
     btn.type = "button";
     btn.title = "카카오톡 열기";
     btn.innerHTML = `
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
         <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
       </svg>
       <span id="ujoo-talk-badge">0</span>
@@ -635,6 +651,7 @@
       openModal();
     });
     document.body.appendChild(btn);
+    applyMenuBtnStyle(btn, menuBtn);
     updateBadge();
   }
 
