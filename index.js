@@ -380,25 +380,25 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 범용 날짜/시간)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 개별 시간 보존)
   // ---------------------------------------------------------
-  function buildCardHtml(sender, lines, storyTime, storyDate, showDateDivider) {
+  function buildCardHtml(sender, lines, cardTime, cardDate, showDateDivider) {
     const isMe = sender === "나";
     const rowsHtml = lines
       .map((line, idx) => `
         <div class="slt-inline-row">
           <div class="slt-inline-bubble">${escapeHtml(line)}</div>
-          ${idx === lines.length - 1 && storyTime ? `<span class="slt-inline-time">${escapeHtml(storyTime)}</span>` : ""}
+          ${idx === lines.length - 1 && cardTime ? `<span class="slt-inline-time">${escapeHtml(cardTime)}</span>` : ""}
         </div>
       `)
       .join("");
 
-    const dateHtml = showDateDivider && storyDate
-      ? `<div class="slt-inline-date">${escapeHtml(storyDate)}</div>`
+    const dateHtml = showDateDivider && cardDate
+      ? `<div class="slt-inline-date">${escapeHtml(cardDate)}</div>`
       : "";
 
     return `
-      <div class="slt-inline-card" data-sender="${escapeHtml(sender)}" data-time="${escapeHtml(storyTime || "")}" data-date="${escapeHtml(storyDate || "")}" onclick="window.__openUjooTalk && window.__openUjooTalk()">
+      <div class="slt-inline-card" data-slt-parsed="1" data-sender="${escapeHtml(sender)}" data-time="${escapeHtml(cardTime || "")}" data-date="${escapeHtml(cardDate || "")}" onclick="window.__openUjooTalk && window.__openUjooTalk()">
         ${dateHtml}
         <div class="slt-inline-group ${isMe ? "is-me" : ""}">
           ${!isMe ? renderAvatarHtml(sender, "slt-inline-avatar") : ""}
@@ -421,16 +421,15 @@
     scanAvatarFromDom();
     const defaultChar = detectCharacterName();
     let currentDate = "";
-    let currentTime = "";
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
       const htmlRaw = el.innerHTML || "";
       const fd = extractStoryDateFromText(txt);
-      const ft = extractStoryTimeFromText(txt);
       if (fd) currentDate = fd;
-      if (ft) currentTime = ft;
 
+      // 이미 변환된 카드가 있으면 중복 파싱 방지
+      if (el.querySelector(".slt-inline-card[data-slt-parsed='1']")) continue;
       if (!htmlRaw.includes("&lt;talk") && !htmlRaw.includes("<talk") && !htmlRaw.includes("[카톡")) continue;
 
       let prevCardDate = "";
@@ -441,9 +440,9 @@
             const attrs = parseTagAttrs((rawAttrs || "").replace(/&quot;/g, '"'));
             const sender = (attrs.sender || defaultChar).trim();
             const tagDate = normalizeDateLabel(attrs.date || attrs.day || "") || currentDate;
-            const tagTime = attrs.time || extractStoryTimeFromText(body) || currentTime;
+            // 시간은 태그 속성 또는 본문 내부에 명시된 것만 사용(외부 버블 시간 전파 금지)
+            const tagTime = attrs.time || extractStoryTimeFromText(body) || "";
             if (tagDate) currentDate = tagDate;
-            if (tagTime) currentTime = tagTime;
 
             const showDate = Boolean(tagDate && tagDate !== prevCardDate);
             if (tagDate) prevCardDate = tagDate;
@@ -460,7 +459,7 @@
         .replace(/\[카톡(?:\s*:\s*([^\]]+))?\]([\s\S]*?)\[\/카톡\]/gi, (_, s, body) => {
           const sender = (s || defaultChar).trim();
           const tagDate = currentDate;
-          const tagTime = extractStoryTimeFromText(body) || currentTime;
+          const tagTime = extractStoryTimeFromText(body) || "";
           const showDate = Boolean(tagDate && tagDate !== prevCardDate);
           if (tagDate) prevCardDate = tagDate;
 
@@ -482,14 +481,11 @@
     syncRoomState();
     const groups = [];
     let fallbackDate = "";
-    let fallbackTime = "";
 
     for (const el of getMessageElements()) {
       const txt = el.textContent || "";
       const fd = extractStoryDateFromText(txt);
-      const ft = extractStoryTimeFromText(txt);
       if (fd) fallbackDate = fd;
-      if (ft) fallbackTime = ft;
 
       const cards = Array.from(el.querySelectorAll(".slt-inline-card"));
       for (const card of cards) {
@@ -500,10 +496,8 @@
         const cardDate = normalizeDateLabel(card.dataset.date || "");
         const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "").trim();
         const date = cardDate || fallbackDate || "";
-        const time = cardTime || fallbackTime || "";
         if (date) fallbackDate = date;
-        if (time) fallbackTime = time;
-        if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time, date });
+        if (lines.length) groups.push({ sender, isMe: sender === "나", lines, time: cardTime, date });
       }
     }
     return groups;
