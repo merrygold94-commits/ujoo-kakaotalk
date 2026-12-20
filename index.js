@@ -382,7 +382,7 @@
   }
 
   // ---------------------------------------------------------
-  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 버블 스냅샷 기반 메타 유지)
+  // 3) 인라인 카드 렌더링 (<talk> + [카톡] + 날짜/시간 연속 승계)
   // ---------------------------------------------------------
   function buildCardHtml(sender, lines, cardTime, cardDate, showDateDivider) {
     const isMe = sender === "나";
@@ -531,6 +531,7 @@
         const cardTime = (card.dataset.time || card.querySelector(".slt-inline-time")?.textContent || "").trim();
 
         const date = cardDate || meta.date || runningDate || "";
+        // 내 카톡은 시간이 없으므로 직전 턴 시간을 승계; 상대방도 비어 있으면 직전 시간 승계
         const time = cardTime || meta.time || runningTime || "";
 
         if (date) runningDate = date;
@@ -656,6 +657,7 @@
       `;
     } else {
       let lastDate = "";
+      let lastTime = "";
       for (const grp of groups) {
         if (grp.date && grp.date !== lastDate) {
           lastDate = grp.date;
@@ -664,13 +666,16 @@
           d.textContent = grp.date;
           body.appendChild(d);
         }
+        const effectiveTime = grp.time || lastTime || "";
+        if (effectiveTime) lastTime = effectiveTime;
+
         const gEl = document.createElement("div");
         gEl.className = `slt-msg-group ${grp.isMe ? "is-me" : ""}`;
         const rowsHtml = grp.lines
           .map((line, idx) => `
             <div class="slt-msg-bubble-row">
               <div class="slt-msg-bubble">${escapeHtml(line)}</div>
-              ${idx === grp.lines.length - 1 && grp.time ? `<span class="slt-msg-time">${escapeHtml(grp.time)}</span>` : ""}
+              ${idx === grp.lines.length - 1 && effectiveTime ? `<span class="slt-msg-time">${escapeHtml(effectiveTime)}</span>` : ""}
             </div>
           `)
           .join("");
