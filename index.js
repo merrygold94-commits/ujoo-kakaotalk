@@ -147,7 +147,7 @@
   }
 
   // ---------------------------------------------------------
-  // 2) 스타일
+  // 2) 스타일 (≡ 버튼 바로 앞에 붙도록 relative 배치)
   // ---------------------------------------------------------
   function injectStyles() {
     if (document.getElementById("ujoo-talk-style")) return;
@@ -155,13 +155,13 @@
     style.id = "ujoo-talk-style";
     style.textContent = `
       #ujoo-talk-btn {
-        position: fixed;
-        margin: 0;
+        position: relative;
+        margin: 0 8px 0 0;
         padding: 0;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        z-index: 9999;
+        flex-shrink: 0;
         cursor: pointer;
         box-sizing: border-box;
       }
@@ -607,7 +607,7 @@
   window.__openUjooTalk = openModal;
 
   // ---------------------------------------------------------
-  // 5) 채팅방 화면에서 ≡ 메뉴 버튼과 크기/디자인/줄맞춤 강제 동기화
+  // 5) 채팅방 헤더 ≡ 버튼 바로 앞에 직접 삽입 (메뉴 열려도 같이 이동)
   // ---------------------------------------------------------
   function findMenuBtn() {
     return Array.from(document.querySelectorAll("button")).find((b) => {
@@ -615,7 +615,7 @@
       const t = (b.textContent || "").trim();
       const label = b.getAttribute("aria-label") || "";
       const r = b.getBoundingClientRect();
-      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.top >= 0 && r.top <= 100 && r.right >= window.innerWidth * 0.65;
+      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.top >= 0 && r.top <= 360 && r.right >= window.innerWidth * 0.65;
     });
   }
 
@@ -623,18 +623,17 @@
     if (!menuBtn) return;
     const mr = menuBtn.getBoundingClientRect();
     const cs = window.getComputedStyle(menuBtn);
-    const gap = 8;
 
     talkBtn.style.setProperty("width", `${mr.width}px`, "important");
     talkBtn.style.setProperty("height", `${mr.height}px`, "important");
-    talkBtn.style.setProperty("top", `${mr.top}px`, "important");
-    talkBtn.style.setProperty("left", `${mr.left - mr.width - gap}px`, "important");
-    talkBtn.style.setProperty("right", "auto", "important");
     talkBtn.style.setProperty("background", cs.backgroundColor, "important");
     talkBtn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
     talkBtn.style.setProperty("border-radius", cs.borderTopLeftRadius, "important");
     talkBtn.style.setProperty("color", cs.color, "important");
     talkBtn.style.setProperty("box-shadow", cs.boxShadow, "important");
+    talkBtn.style.setProperty("margin-right", "8px", "important");
+    talkBtn.style.setProperty("margin-left", "0", "important");
+    talkBtn.style.setProperty("vertical-align", "middle", "important");
   }
 
   function syncBtn() {
@@ -647,28 +646,31 @@
     renderInlineCards();
 
     const menuBtn = findMenuBtn();
-    if (existing) {
-      applyMenuBtnStyle(existing, menuBtn);
-      updateBadge();
-      return;
+    if (!menuBtn || !menuBtn.parentElement) return;
+
+    const btn = existing || (() => {
+      const b = document.createElement("button");
+      b.id = "ujoo-talk-btn";
+      b.type = "button";
+      b.title = "카카오톡 열기";
+      b.innerHTML = `
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+        </svg>
+        <span id="ujoo-talk-badge">0</span>
+      `;
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openModal();
+      });
+      return b;
+    })();
+
+    if (btn.parentElement !== menuBtn.parentElement || btn.nextElementSibling !== menuBtn) {
+      menuBtn.parentElement.insertBefore(btn, menuBtn);
     }
 
-    const btn = document.createElement("button");
-    btn.id = "ujoo-talk-btn";
-    btn.type = "button";
-    btn.title = "카카오톡 열기";
-    btn.innerHTML = `
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
-      </svg>
-      <span id="ujoo-talk-badge">0</span>
-    `;
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openModal();
-    });
-    document.body.appendChild(btn);
     applyMenuBtnStyle(btn, menuBtn);
     updateBadge();
   }
