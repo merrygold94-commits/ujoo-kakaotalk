@@ -84,8 +84,24 @@
         cachedCharName = name;
         cachedCharAvatarUrl = "";
       }
-      const imgs = Array.from(document.querySelectorAll("img")).filter((img) => {
-        if (img.closest("#ujoo-talk-overlay, .slt-inline-card")) return false;
+
+      // 1) 우주챗 DB에서 현재 캐릭터 대표 이미지를 직접 참조 (페르소나 이미지 혼입 방지)
+      if (
+        typeof db !== "undefined" &&
+        Array.isArray(db.characters) &&
+        typeof selectedChar !== "undefined" &&
+        selectedChar
+      ) {
+        const ch = db.characters.find((x) => x.id === selectedChar);
+        if (ch && ch.image) {
+          cachedCharAvatarUrl = String(ch.image);
+          return cachedCharAvatarUrl;
+        }
+      }
+
+      // 2) Fallback: 캐릭터 턴(.character-turn) 내부 아바타만 검색 (.user-turn 제외)
+      const imgs = Array.from(document.querySelectorAll(".character-turn .turn-avatar img")).filter((img) => {
+        if (img.closest("#ujoo-talk-overlay, .slt-inline-card, .user-turn, .user-identity")) return false;
         const src = img.currentSrc || img.src || "";
         if (!src || src.startsWith("data:image/svg")) return false;
         const r = img.getBoundingClientRect();
